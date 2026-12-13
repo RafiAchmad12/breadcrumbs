@@ -1,16 +1,19 @@
 package com.trekkova.tk01.core.math
 
 import kotlin.math.abs
+import kotlin.math.max
 
 /**
  * Hysteresis deadband elevation accumulator and fixed 60-point circular sparkline buffer.
- * Suppresses GNSS vertical jitter (+-3.5m) or barometric drift (+-1.5m).
+ * Smooths raw GNSS altitude noise and scales deadband using vertical accuracy (`vAcc`) when
+ * barometric pressure is unavailable.
  */
 class ElevationTracker(
     private val sparklineCapacity: Int = SPARKLINE_CAPACITY,
 ) {
     private val ringBuffer = FloatArray(sparklineCapacity)
     private var writeIndex: Int = 0
+    private var smoothedAltitudeMeters: Double? = null
 
     var count: Int = 0
         private set
@@ -27,17 +30,39 @@ class ElevationTracker(
     var currentAltitudeMeters: Double? = null
         private set
 
-    fun update(altitudeMeters: Double, hasBarometer: Boolean): Boolean {
-        currentAltitudeMeters = altitudeMeters
+    fun update(
+        altitudeMeters: Double,
+        hasBarometer: Boolean,
+        verticalAccuracyMeters: Float = 0f,
+    ): Boolean {
+        // Reject wildly noisy GNSS vertical readings (> 25m vAcc) from corrupting ascent/descent
+        if (!hasBarometer && verticalAccuracyMeters > MAX_GNSS_VACC_METERS) {
+            return false
+        }
+
+        val isNoisyGnss = !hasBarometer && verticalAccuracyMeters > NOISY_GNSS_VACC_METERS
+        val filteredAlt = if (isNoisyGnss) {
+            val prevSmoothed = smoothedAltitudeMeters
+            if (prevSmoothed == null) altitudeMeters else prevSmoothed + 0.25 * (altitudeMeters - prevSmoothed)
+        } else {
+            altitudeMeters
+        }
+        smoothedAltitudeMeters = filteredAlt
+        currentAltitudeMeters = filteredAlt
+
         val anchor = anchorAltitudeMeters
         if (anchor == null) {
-            anchorAltitudeMeters = altitudeMeters
-            pushSample(altitudeMeters.toFloat())
+            anchorAltitudeMeters = filteredAlt
+            pushSample(filteredAlt.toFloat())
             return true
         }
 
-        val deadband = if (hasBarometer) BAROMETER_DEADBAND_METERS else GNSS_DEADBAND_METERS
-        val delta = altitudeMeters - anchor
+        val deadband = when {
+            hasBarometer -> BAROMETER_DEADBAND_METERS
+            isNoisyGnss -> max(GNSS_DEADBAND_METERS, verticalAccuracyMeters * 0.45)
+            else -> GNSS_DEADBAND_METERS
+        }
+        val delta = filteredAlt - anchor
         if (abs(delta) < deadband) {
             return false
         }
@@ -47,8 +72,8 @@ class ElevationTracker(
         } else {
             totalDescentMeters += (-delta).toFloat()
         }
-        anchorAltitudeMeters = altitudeMeters
-        pushSample(altitudeMeters.toFloat())
+        anchorAltitudeMeters = filteredAlt
+        pushSample(filteredAlt.toFloat())
         return true
     }
 
@@ -68,6 +93,7 @@ class ElevationTracker(
         descentMeters: Float,
     ) {
         anchorAltitudeMeters = anchorAltitude
+        smoothedAltitudeMeters = anchorAltitude
         currentAltitudeMeters = anchorAltitude
         totalAscentMeters = ascentMeters
         totalDescentMeters = descentMeters
@@ -80,6 +106,7 @@ class ElevationTracker(
 
     fun reset() {
         anchorAltitudeMeters = null
+        smoothedAltitudeMeters = null
         currentAltitudeMeters = null
         totalAscentMeters = 0f
         totalDescentMeters = 0f
@@ -98,6 +125,8 @@ class ElevationTracker(
     companion object {
         const val GNSS_DEADBAND_METERS: Double = 3.5
         const val BAROMETER_DEADBAND_METERS: Double = 1.5
+        const val NOISY_GNSS_VACC_METERS: Float = 10.0f
+        const val MAX_GNSS_VACC_METERS: Float = 25.0f
         const val SPARKLINE_CAPACITY: Int = 60
     }
 }

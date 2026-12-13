@@ -12,6 +12,8 @@ data class GeoFix(
     val satellitesUsed: Int = 0,
     val satellitesInView: Int = 0,
     val hasBearing: Boolean = true,
+    val bearingAccuracyDeg: Float = 0f,
+    val verticalAccuracyMeters: Float = 0f,
     val hasBarometerAltitude: Boolean = false,
 )
 

@@ -48,6 +48,7 @@
 ## Milestone 5 — Physical Android Device QA & Field Protocol
 - [x] Verify `adb` install, runtime permissions, and zero prohibited permissions
 - [x] Verify hardware sensor/GNSS diagnostics on `SM_A075F` (magnetometer-less `GPS-COG` startup reporting, 2s cold acquisition, degraded-signal transparency, Application-scoped `TrekkovaNavigationEngine` + `TrackingForegroundService` wake lock, WGS84 Vincenty math, `HIKE` reverse backtrack)
-- [x] Verify all `:core-nav` (20/20) and `:platform-android` (4/4) unit tests and `:app:assembleDebug`
+- [x] Overhaul drift suppression, tactility, and 90Hz/120Hz performance (`PositionFilter` zero-velocity anchor + accelerometer stillness detection, `ElevationTracker` `vAcc` gating, ERM+LRA press-down haptics, isolated `DeckUiState` recomposition scope, and `Tk01TelemetryLog` `logcat` + rolling `files/tk01_telemetry.log`)
+- [x] Verify all `:core-nav` (24/24) and `:platform-android` (4/4) unit tests and `:app:assembleDebug`
 - [ ] Outdoor field test in Airplane Mode: drop `BIKE` anchor -> walk 300m+ with `REC TRACK` -> drop two `SPOT` waypoints -> confirm `LAST FIX: XXs AGO` stale banner -> navigate back to `BIKE` (`<= 4.0m` arrival haptic)
 - [ ] Process-death survival test (force-stop during active recording -> relaunch -> verify Room WAL preserved track & waypoints)

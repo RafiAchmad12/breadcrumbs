@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -46,9 +47,6 @@ class MainActivity : ComponentActivity() {
         setContent {
             val context = LocalContext.current
             val view = LocalView.current
-            val uiState by viewModel.uiState.collectAsState()
-            val simSpeed by viewModel.simSpeedMultiplier.collectAsState()
-            val palette = rememberAnimatedInstrumentPalette(uiState.backlightMode)
 
             val permissionLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.RequestMultiplePermissions(),
@@ -87,33 +85,63 @@ class MainActivity : ComponentActivity() {
                     .navigationBarsPadding()
                     .padding(horizontal = 10.dp, vertical = 6.dp),
             ) {
-                // Top 65%: Passive monochrome LCD instrument viewport
-                LcdInstrumentScreen(
-                    state = uiState,
-                    palette = palette,
+                // Top 65%: Isolated LCD scope (only this pane updates on GNSS/compass ticks)
+                LcdViewportHost(
+                    viewModel = viewModel,
                     onCycleBacklight = { viewModel.onBacklightTap(view) },
                     modifier = Modifier.weight(0.65f),
                 )
 
                 Spacer(modifier = Modifier.height(6.dp))
 
-                // Bottom 35%: Machined one-thumb tactile control deck
-                TactileControlDeck(
-                    state = uiState,
-                    simSpeedMultiplier = simSpeed,
-                    onMarkTap = { viewModel.onMarkTap(view) },
-                    onMarkLongPress = { viewModel.onMarkLongPress() },
-                    onZoomStep = { zoomIn -> viewModel.onZoomStep(zoomIn, view) },
-                    onCycleTarget = { forward -> viewModel.onCycleTarget(forward) },
-                    onViewModeTap = { viewModel.onViewModeTap(view) },
-                    onViewModeLongPress = { viewModel.onViewModeLongPress() },
-                    onToggleRecording = { recording -> viewModel.onToggleRecording(recording) },
-                    onRangeWheelStep = { zoomIn -> viewModel.onRangeWheelStep(zoomIn) },
-                    onSelectRangeScale = { scale -> viewModel.onSelectRangeScale(scale) },
-                    onFooterLongPress = { viewModel.onCycleSimulatorMode() },
+                // Bottom 35%: Isolated tactile deck scope (never recomposes on GNSS/clock ticks)
+                TactileDeckHost(
+                    viewModel = viewModel,
                     modifier = Modifier.weight(0.35f),
                 )
             }
         }
     }
+}
+
+@Composable
+private fun LcdViewportHost(
+    viewModel: InstrumentViewModel,
+    onCycleBacklight: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val uiState by viewModel.uiState.collectAsState()
+    val palette = rememberAnimatedInstrumentPalette(uiState.backlightMode)
+    LcdInstrumentScreen(
+        state = uiState,
+        palette = palette,
+        onCycleBacklight = onCycleBacklight,
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun TactileDeckHost(
+    viewModel: InstrumentViewModel,
+    modifier: Modifier = Modifier,
+) {
+    val view = LocalView.current
+    val deckState by viewModel.deckState.collectAsState()
+    val simSpeed by viewModel.simSpeedMultiplier.collectAsState()
+    TactileControlDeck(
+        deckState = deckState,
+        simSpeedMultiplier = simSpeed,
+        onPressDown = { viewModel.onPressDown(view) },
+        onMarkTap = { viewModel.onMarkTap(view) },
+        onMarkLongPress = { viewModel.onMarkLongPress() },
+        onZoomStep = { zoomIn -> viewModel.onZoomStep(zoomIn, view) },
+        onCycleTarget = { forward -> viewModel.onCycleTarget(forward) },
+        onViewModeTap = { viewModel.onViewModeTap(view) },
+        onViewModeLongPress = { viewModel.onViewModeLongPress() },
+        onToggleRecording = { recording -> viewModel.onToggleRecording(recording) },
+        onRangeWheelStep = { zoomIn -> viewModel.onRangeWheelStep(zoomIn) },
+        onSelectRangeScale = { scale -> viewModel.onSelectRangeScale(scale) },
+        onFooterLongPress = { viewModel.onCycleSimulatorMode() },
+        modifier = modifier,
+    )
 }

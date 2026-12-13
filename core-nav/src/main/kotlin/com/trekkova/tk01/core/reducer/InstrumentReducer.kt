@@ -1,6 +1,7 @@
 package com.trekkova.tk01.core.reducer
 
 import com.trekkova.tk01.core.filter.AccuracyGate
+import com.trekkova.tk01.core.filter.PositionFilter
 import com.trekkova.tk01.core.filter.StationaryFilter
 import com.trekkova.tk01.core.math.CircularSmoother
 import com.trekkova.tk01.core.math.ElevationTracker
@@ -14,7 +15,8 @@ import com.trekkova.tk01.core.model.Waypoint
 
 /**
  * Pure deterministic navigation state machine for TREKKOVA TK-01.
- * Owns pre-allocated trail/sparkline buffers so 120Hz UI snapshots avoid heap churn.
+ * Integrates [PositionFilter] zero-velocity locking, [CircularSmoother], [ElevationTracker],
+ * and pre-allocated primitive buffers so 90Hz/120Hz UI draws allocate zero heap objects.
  */
 class InstrumentReducer(
     initialState: InstrumentUiState = InstrumentUiState(),
@@ -22,10 +24,13 @@ class InstrumentReducer(
 ) {
     private val circularSmoother = CircularSmoother()
     private val elevationTracker = ElevationTracker()
+    private val positionFilter = PositionFilter()
 
     private var trailLatBuffer = DoubleArray(trailCapacity)
     private var trailLonBuffer = DoubleArray(trailCapacity)
     private var trailCount: Int = 0
+    private var trailVersion: Long = 0L
+    private var sparklineVersion: Long = 0L
     private var lastBreadcrumb: BreadcrumbPoint? = null
 
     private val sparklineCopy = FloatArray(ElevationTracker.SPARKLINE_CAPACITY)
@@ -138,6 +143,8 @@ class InstrumentReducer(
                 if (nextRec && sessionEndedPreviously) {
                     sessionEndedPreviously = false
                     trailCount = 0
+                    trailVersion++
+                    sparklineVersion++
                     lastBreadcrumb = null
                     elevationTracker.reset()
                     wasRidingFast = false
@@ -150,8 +157,10 @@ class InstrumentReducer(
                         trailLatitudes = DoubleArray(0),
                         trailLongitudes = DoubleArray(0),
                         trailCount = 0,
+                        trailVersion = trailVersion,
                         sparklineAltitudes = FloatArray(0),
                         sparklineCount = 0,
+                        sparklineVersion = sparklineVersion,
                         reverseBacktrackActive = false,
                         backtrackIndex = null,
                     )
@@ -192,18 +201,29 @@ class InstrumentReducer(
                     state
                 } else {
                     val ageMs = (action.nowEpochMs - fix.timestampEpochMs).coerceAtLeast(0L)
-                    state.copy(
-                        lastFixAgeSeconds = ageMs / 1000L,
-                        isFixStale = ageMs > ActivityProfile.STALE_FIX_THRESHOLD_MS,
-                    )
+                    val stale = ageMs > ActivityProfile.STALE_FIX_THRESHOLD_MS
+                    if (ageMs / 1000L == state.lastFixAgeSeconds && stale == state.isFixStale) {
+                        state
+                    } else {
+                        state.copy(
+                            lastFixAgeSeconds = ageMs / 1000L,
+                            isFixStale = stale,
+                        )
+                    }
                 }
             }
 
             is InstrumentAction.SatellitesChanged -> {
-                state.copy(
-                    satellitesUsed = action.satellitesUsed,
-                    satellitesInView = action.satellitesInView,
-                )
+                if (action.satellitesUsed == state.satellitesUsed &&
+                    action.satellitesInView == state.satellitesInView
+                ) {
+                    state
+                } else {
+                    state.copy(
+                        satellitesUsed = action.satellitesUsed,
+                        satellitesInView = action.satellitesInView,
+                    )
+                }
             }
 
             is InstrumentAction.CompassHardwareChanged -> {
@@ -234,7 +254,6 @@ class InstrumentReducer(
         if (wps.isEmpty() && !canBacktrack) return state
 
         arrivalAnnouncedForTargetKey = null
-        // Virtual slots: [wps[0]..wps[n-1]] (+ optional BACKTRACK slot at index n when HIKE has trail)
         val totalSlots = wps.size + if (canBacktrack) 1 else 0
         val currentSlot = when {
             state.reverseBacktrackActive && canBacktrack -> wps.size
@@ -270,44 +289,86 @@ class InstrumentReducer(
         action: InstrumentAction.GnssFixReceived,
         events: MutableList<InstrumentEvent>,
     ): InstrumentUiState {
-        val fix = action.fix
-        val ageMs = (action.nowEpochMs - fix.timestampEpochMs).coerceAtLeast(0L)
+        val rawFix = action.fix
+        val ageMs = (action.nowEpochMs - rawFix.timestampEpochMs).coerceAtLeast(0L)
         val fixIsStale = ageMs > ActivityProfile.STALE_FIX_THRESHOLD_MS
-        val isAccurate = AccuracyGate.accepts(fix, state.profile)
+        val isAccurate = AccuracyGate.accepts(rawFix, state.profile)
 
         if (!isAccurate) {
-            // Never log degraded multipath fixes to breadcrumb trail, yet never blind the user
-            // when no fresh accurate fix is available (e.g., dense canopy or cold indoor start).
-            val shouldUpdateCoarseFix = state.currentFix == null ||
-                state.isFixStale ||
-                state.isDegradedAccuracy
-            if (!shouldUpdateCoarseFix) {
+            val shouldUpdateCoarse = state.currentFix == null || state.isFixStale || state.isDegradedAccuracy
+            if (!shouldUpdateCoarse) {
+                events += InstrumentEvent.FixProcessed(
+                    rawAccuracyMeters = rawFix.accuracyMeters,
+                    jumpMeters = 0.0,
+                    rejectedSpike = true,
+                    stationaryLocked = state.isStationaryLocked,
+                    isDegraded = true,
+                    trailAppended = false,
+                )
                 return state.copy(
-                    satellitesUsed = fix.satellitesUsed,
-                    satellitesInView = fix.satellitesInView,
+                    satellitesUsed = rawFix.satellitesUsed,
+                    satellitesInView = rawFix.satellitesInView,
                 )
             }
+            val filtered = positionFilter.filter(rawFix, state.profile, action.deviceMotionStationary)
+            val coarseFix = filtered.stabilizedFix
+            events += InstrumentEvent.FixProcessed(
+                rawAccuracyMeters = rawFix.accuracyMeters,
+                jumpMeters = filtered.jumpMeters,
+                rejectedSpike = filtered.rejectedSpike,
+                stationaryLocked = filtered.isStationaryLocked,
+                isDegraded = true,
+                trailAppended = false,
+            )
             val degradedBase = state.copy(
-                currentFix = fix,
+                currentFix = coarseFix,
                 isDegradedAccuracy = true,
+                isStationaryLocked = filtered.isStationaryLocked,
                 lastFixAgeSeconds = ageMs / 1000L,
                 isFixStale = fixIsStale,
-                satellitesUsed = fix.satellitesUsed,
-                satellitesInView = fix.satellitesInView,
-                currentElevationMeters = elevationTracker.currentAltitudeMeters ?: fix.altitudeMeters,
+                satellitesUsed = rawFix.satellitesUsed,
+                satellitesInView = rawFix.satellitesInView,
+                currentElevationMeters = elevationTracker.currentAltitudeMeters ?: rawFix.altitudeMeters,
             )
             return recomputeTargetMetrics(degradedBase, events)
         }
 
-        elevationTracker.update(fix.altitudeMeters, fix.hasBarometerAltitude)
+        val filtered = positionFilter.filter(rawFix, state.profile, action.deviceMotionStationary)
+        val fix = filtered.stabilizedFix
+
+        val sparkChanged = elevationTracker.update(
+            altitudeMeters = fix.altitudeMeters,
+            hasBarometer = fix.hasBarometerAltitude,
+            verticalAccuracyMeters = fix.verticalAccuracyMeters,
+        )
         val sparkCount = elevationTracker.copySparklineInto(sparklineCopy)
-        val sparkSnapshot = sparklineCopy.copyOf(sparkCount)
+        if (sparkChanged) sparklineVersion++
+        val sparkSnapshot = if (sparkChanged) sparklineCopy.copyOf(sparkCount) else state.sparklineAltitudes
+
+        // If device lacks magnetometer and is genuinely moving, fuse displacement COG smoothly
+        var nextHeadingDeg = state.smoothedHeadingDeg
+        if (state.compassSource == CompassSource.GPS_COG && !filtered.isStationaryLocked) {
+            val cogDeg = when {
+                fix.hasBearing && fix.speedMps >= ActivityProfile.GPS_COG_MIN_SPEED_MPS -> fix.bearingDeg.toDouble()
+                filtered.derivedCogDeg != null -> filtered.derivedCogDeg
+                else -> null
+            }
+            if (cogDeg != null) {
+                nextHeadingDeg = circularSmoother.update(cogDeg)
+            }
+        }
 
         var totalDistance = state.totalDistanceMeters
         var trailUpdated = false
         if (state.isRecording &&
             !fixIsStale &&
-            StationaryFilter.shouldAppendBreadcrumb(fix, lastBreadcrumb, state.profile)
+            !filtered.rejectedSpike &&
+            StationaryFilter.shouldAppendBreadcrumb(
+                candidate = fix,
+                lastBreadcrumb = lastBreadcrumb,
+                profile = state.profile,
+                isStationaryLocked = filtered.isStationaryLocked,
+            )
         ) {
             val prev = lastBreadcrumb
             if (prev != null) {
@@ -328,6 +389,7 @@ class InstrumentReducer(
             )
             appendTrailPoint(point)
             trailUpdated = true
+            trailVersion++
             events += InstrumentEvent.BreadcrumbAppended(
                 breadcrumb = point,
                 totalDistanceMeters = totalDistance,
@@ -335,6 +397,15 @@ class InstrumentReducer(
                 totalDescentMeters = elevationTracker.totalDescentMeters,
             )
         }
+
+        events += InstrumentEvent.FixProcessed(
+            rawAccuracyMeters = rawFix.accuracyMeters,
+            jumpMeters = filtered.jumpMeters,
+            rejectedSpike = filtered.rejectedSpike,
+            stationaryLocked = filtered.isStationaryLocked,
+            isDegraded = false,
+            trailAppended = trailUpdated,
+        )
 
         var updatedWaypoints = state.waypoints
         var updatedTargetId = state.activeTargetId
@@ -366,6 +437,8 @@ class InstrumentReducer(
         val nextBase = state.copy(
             currentFix = fix,
             isDegradedAccuracy = false,
+            isStationaryLocked = filtered.isStationaryLocked,
+            smoothedHeadingDeg = nextHeadingDeg,
             lastFixAgeSeconds = ageMs / 1000L,
             isFixStale = fixIsStale,
             satellitesUsed = fix.satellitesUsed,
@@ -379,8 +452,10 @@ class InstrumentReducer(
             trailLatitudes = if (trailUpdated) trailLatBuffer.copyOf(trailCount) else state.trailLatitudes,
             trailLongitudes = if (trailUpdated) trailLonBuffer.copyOf(trailCount) else state.trailLongitudes,
             trailCount = trailCount,
+            trailVersion = trailVersion,
             sparklineAltitudes = sparkSnapshot,
             sparklineCount = sparkCount,
+            sparklineVersion = sparklineVersion,
         )
 
         return recomputeTargetMetrics(nextBase, events)
@@ -529,7 +604,10 @@ class InstrumentReducer(
     private fun restoreState(action: InstrumentAction.RestorePersistedState): InstrumentUiState {
         trailCount = 0
         lastBreadcrumb = null
+        positionFilter.reset()
         action.breadcrumbs.forEach { appendTrailPoint(it) }
+        trailVersion++
+        sparklineVersion++
 
         val maxWpId = action.waypoints.maxOfOrNull { it.id } ?: 0L
         nextWaypointId = maxOf(nextWaypointId, maxWpId + 1L)
@@ -555,8 +633,10 @@ class InstrumentReducer(
             trailLatitudes = trailLatBuffer.copyOf(trailCount),
             trailLongitudes = trailLonBuffer.copyOf(trailCount),
             trailCount = trailCount,
+            trailVersion = trailVersion,
             sparklineAltitudes = sparklineCopy.copyOf(sparkCount),
             sparklineCount = sparkCount,
+            sparklineVersion = sparklineVersion,
         )
     }
 

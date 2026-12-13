@@ -57,20 +57,22 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.trekkova.tk01.DeckUiState
 import com.trekkova.tk01.core.model.ActivityProfile
-import com.trekkova.tk01.core.model.InstrumentUiState
+import com.trekkova.tk01.core.model.CompassSource
 import com.trekkova.tk01.core.model.RangeScale
 import com.trekkova.tk01.core.model.ViewMode
 import com.trekkova.tk01.ui.theme.ChassisColors
 
 /**
  * Bottom 35% machined polymer hardware control deck matching docs/references.
- * All 5 controls sit inside a one-thumb ergonomic arc with immediate press travel and detents.
+ * Isolated via [DeckUiState] so high-frequency GNSS/compass ticks never cause button recomposition.
  */
 @Composable
 fun TactileControlDeck(
-    state: InstrumentUiState,
+    deckState: DeckUiState,
     simSpeedMultiplier: Int,
+    onPressDown: () -> Unit,
     onMarkTap: () -> Unit,
     onMarkLongPress: () -> Unit,
     onZoomStep: (zoomIn: Boolean) -> Unit,
@@ -114,7 +116,8 @@ fun TactileControlDeck(
         ) {
             // 1. Bottom-Left: Tall Safety Orange MARK WAYPOINT key
             MarkWaypointHardwareKey(
-                activeStampCode = state.activeStampType.code,
+                activeStampCode = deckState.activeStampType.code,
+                onPressDown = onPressDown,
                 onTap = onMarkTap,
                 onLongPress = onMarkLongPress,
                 modifier = Modifier
@@ -130,6 +133,7 @@ fun TactileControlDeck(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 ZoomRockerControl(
+                    onPressDown = onPressDown,
                     onZoomOut = { onZoomStep(false) },
                     onZoomIn = { onZoomStep(true) },
                     onPrevTarget = { onCycleTarget(false) },
@@ -140,8 +144,9 @@ fun TactileControlDeck(
                 )
 
                 ViewModeHardwareKey(
-                    viewMode = state.viewMode,
-                    profile = state.profile,
+                    viewMode = deckState.viewMode,
+                    profile = deckState.profile,
+                    onPressDown = onPressDown,
                     onTap = onViewModeTap,
                     onLongPress = onViewModeLongPress,
                     modifier = Modifier
@@ -150,7 +155,7 @@ fun TactileControlDeck(
                 )
 
                 RecTrackBistableSwitch(
-                    isRecording = state.isRecording,
+                    isRecording = deckState.isRecording,
                     onToggle = onToggleRecording,
                     modifier = Modifier
                         .weight(0.88f)
@@ -160,7 +165,7 @@ fun TactileControlDeck(
 
             // 5. Bottom-Right: Vertical RANGE SCALE knurled rotary wheel
             RangeScaleKnurledWheel(
-                selectedScale = state.rangeScale,
+                selectedScale = deckState.rangeScale,
                 onWheelStep = onRangeWheelStep,
                 onSelectScale = onSelectRangeScale,
                 modifier = Modifier
@@ -173,7 +178,7 @@ fun TactileControlDeck(
 
         // Bottom chassis status footer (single line; long-press toggles desk Simulator 1x/5x)
         ChassisFooterBar(
-            state = state,
+            deckState = deckState,
             simSpeedMultiplier = simSpeedMultiplier,
             onLongPress = onFooterLongPress,
         )
@@ -183,12 +188,13 @@ fun TactileControlDeck(
 @Composable
 private fun MarkWaypointHardwareKey(
     activeStampCode: String,
+    onPressDown: () -> Unit,
     onTap: () -> Unit,
     onLongPress: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var pressed by remember { mutableStateOf(false) }
-    val translationY by animateDpAsState(if (pressed) 3.dp else 0.dp, tween(60), label = "markPress")
+    val translationY by animateDpAsState(if (pressed) 3.dp else 0.dp, tween(25), label = "markPress")
     val density = LocalDensity.current
 
     // Recessed molded well
@@ -226,6 +232,7 @@ private fun MarkWaypointHardwareKey(
                     detectTapGestures(
                         onPress = {
                             pressed = true
+                            onPressDown()
                             try {
                                 awaitRelease()
                             } finally {
@@ -330,6 +337,7 @@ private fun MarkWaypointHardwareKey(
 
 @Composable
 private fun ZoomRockerControl(
+    onPressDown: () -> Unit,
     onZoomOut: () -> Unit,
     onZoomIn: () -> Unit,
     onPrevTarget: () -> Unit,
@@ -347,6 +355,7 @@ private fun ZoomRockerControl(
         PolymerButtonHalf(
             label = "ZOOM -",
             roundedStart = true,
+            onPressDown = onPressDown,
             onTap = onZoomOut,
             onLongPress = onPrevTarget,
             modifier = Modifier
@@ -356,6 +365,7 @@ private fun ZoomRockerControl(
         PolymerButtonHalf(
             label = "ZOOM +",
             roundedStart = false,
+            onPressDown = onPressDown,
             onTap = onZoomIn,
             onLongPress = onNextTarget,
             modifier = Modifier
@@ -369,12 +379,13 @@ private fun ZoomRockerControl(
 private fun PolymerButtonHalf(
     label: String,
     roundedStart: Boolean,
+    onPressDown: () -> Unit,
     onTap: () -> Unit,
     onLongPress: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var pressed by remember { mutableStateOf(false) }
-    val pressOffset by animateDpAsState(if (pressed) 1.5.dp else 0.dp, tween(50), label = "zoomPress")
+    val pressOffset by animateDpAsState(if (pressed) 1.5.dp else 0.dp, tween(25), label = "zoomPress")
     val shape = if (roundedStart) {
         RoundedCornerShape(topStart = 7.dp, bottomStart = 7.dp, topEnd = 2.dp, bottomEnd = 2.dp)
     } else {
@@ -405,6 +416,7 @@ private fun PolymerButtonHalf(
                 detectTapGestures(
                     onPress = {
                         pressed = true
+                        onPressDown()
                         try {
                             awaitRelease()
                         } finally {
@@ -435,12 +447,13 @@ private fun PolymerButtonHalf(
 private fun ViewModeHardwareKey(
     viewMode: ViewMode,
     profile: ActivityProfile,
+    onPressDown: () -> Unit,
     onTap: () -> Unit,
     onLongPress: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var pressed by remember { mutableStateOf(false) }
-    val pressOffset by animateDpAsState(if (pressed) 1.5.dp else 0.dp, tween(50), label = "viewPress")
+    val pressOffset by animateDpAsState(if (pressed) 1.5.dp else 0.dp, tween(25), label = "viewPress")
 
     Box(
         modifier = modifier
@@ -471,6 +484,7 @@ private fun ViewModeHardwareKey(
                     detectTapGestures(
                         onPress = {
                             pressed = true
+                            onPressDown()
                             try {
                                 awaitRelease()
                             } finally {
@@ -834,19 +848,19 @@ private fun RangeScaleKnurledWheel(
 
 @Composable
 private fun ChassisFooterBar(
-    state: InstrumentUiState,
+    deckState: DeckUiState,
     simSpeedMultiplier: Int,
     onLongPress: () -> Unit,
 ) {
     val simSuffix = if (simSpeedMultiplier > 0) " • SIM ${simSpeedMultiplier}x" else ""
     val compassLabel = when {
-        state.compassNeedsCalibration -> "CAL NEEDED"
-        state.compassSource == com.trekkova.tk01.core.model.CompassSource.GPS_COG &&
-            (state.currentFix?.speedMps ?: 0f) < com.trekkova.tk01.core.model.ActivityProfile.GPS_COG_MIN_SPEED_MPS &&
+        deckState.compassNeedsCalibration -> "CAL NEEDED"
+        deckState.compassSource == CompassSource.GPS_COG &&
+            !deckState.isMovingForCog &&
             simSpeedMultiplier == 0 -> "GPS-COG (WALK)"
-        else -> state.compassSource.footerLabel
+        else -> deckState.compassSource.footerLabel
     }
-    val footerText = "BACKLIGHT: ${state.backlightMode.footerLabel} • COMPASS: $compassLabel • WAYPOINTS: ${state.waypoints.size}/100$simSuffix"
+    val footerText = "BACKLIGHT: ${deckState.backlightMode.footerLabel} • COMPASS: $compassLabel • WAYPOINTS: ${deckState.waypointCount}/100$simSuffix"
 
     Box(
         modifier = Modifier

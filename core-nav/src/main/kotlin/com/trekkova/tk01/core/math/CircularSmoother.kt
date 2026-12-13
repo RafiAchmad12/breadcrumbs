@@ -19,7 +19,16 @@ class CircularSmoother(
         get() = NavigationMath.normalizeDegrees(Math.toDegrees(atan2(sinAcc, cosAcc)))
 
     fun update(rawHeadingDeg: Double): Double {
-        val rad = Math.toRadians(NavigationMath.normalizeDegrees(rawHeadingDeg))
+        val normalized = NavigationMath.normalizeDegrees(rawHeadingDeg)
+        if (initialized) {
+            // 0.35 deg micro-jitter deadband prevents needle twitching while resting
+            val diff = kotlin.math.abs(((normalized - currentHeadingDeg + 540.0) % 360.0) - 180.0)
+            if (diff < HEADING_DEADBAND_DEG) {
+                return currentHeadingDeg
+            }
+        }
+
+        val rad = Math.toRadians(normalized)
         val sinSample = sin(rad)
         val cosSample = cos(rad)
 
@@ -43,5 +52,6 @@ class CircularSmoother(
 
     companion object {
         const val DEFAULT_ALPHA: Float = 0.15f
+        const val HEADING_DEADBAND_DEG: Double = 0.35
     }
 }

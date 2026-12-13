@@ -32,7 +32,7 @@ data class SatelliteStats(
 
 /**
  * Direct Android [LocationManager.GPS_PROVIDER] adapter with [GnssStatus.Callback] satellite counts,
- * last-known cold-start seeding, provider state monitoring, and adaptive acquisition polling.
+ * last-known cold-start seeding, provider state monitoring, and hysteresis-debounced polling.
  * Zero Play Services / zero network providers.
  */
 class GnssLocationAdapter(
@@ -57,6 +57,7 @@ class GnssLocationAdapter(
     private var currentPollMs = ActivityProfile.FISH.movingPollMs
     private var receiverRegistered = false
     private var lastKnownSeeded = false
+    private var stationarySinceMs: Long = 0L
 
     private val gnssCallback = object : GnssStatus.Callback() {
         override fun onSatelliteStatusChanged(status: GnssStatus) {
@@ -111,6 +112,7 @@ class GnssLocationAdapter(
     @SuppressLint("MissingPermission")
     fun start(profile: ActivityProfile) {
         activeProfile = profile
+        stationarySinceMs = 0L
         _isGpsEnabled.value = checkGpsEnabled()
         registerProviderReceiver()
         if (!hasLocationPermission()) return
@@ -122,29 +124,45 @@ class GnssLocationAdapter(
                 ?.let { _fixes.tryEmit(it.toGeoFix()) }
         }
 
-        // Stay on fast cold acquisition interval until an accurate fix is locked
         val initialPoll = minOf(profile.movingPollMs, FAST_ACQUISITION_POLL_MS)
-        currentPollMs = initialPoll
-        if (!isStarted) {
-            registerGnssStatus()
-            isStarted = true
+        if (!isStarted || currentPollMs != initialPoll) {
+            currentPollMs = initialPoll
+            if (!isStarted) {
+                registerGnssStatus()
+                isStarted = true
+            }
+            requestUpdates(initialPoll)
         }
-        requestUpdates(initialPoll)
     }
 
+    /**
+     * Hysteresis-debounced polling switcher: keeps fast acquisition during cold lock or movement,
+     * and only drops to idlePollMs after 15s of continuous accurate stationary fixes so the GNSS
+     * tracking loop never thrashes when accuracy oscillates near the profile gate.
+     */
     @SuppressLint("MissingPermission")
-    fun updatePollingProfile(profile: ActivityProfile, fix: GeoFix) {
+    fun updatePollingProfile(profile: ActivityProfile, fix: GeoFix, nowMs: Long = System.currentTimeMillis()) {
         activeProfile = profile
         if (!isStarted || !hasLocationPermission()) return
+
         val isAccurate = fix.accuracyMeters > 0f && fix.accuracyMeters <= profile.maxAccuracyMeters
-        val desiredPoll = when {
-            !isAccurate -> minOf(profile.movingPollMs, FAST_ACQUISITION_POLL_MS)
-            fix.speedMps < ActivityProfile.IDLE_SPEED_THRESHOLD_MPS -> profile.idlePollMs
-            else -> profile.movingPollMs
+        val isIdle = isAccurate && fix.speedMps < ActivityProfile.IDLE_SPEED_THRESHOLD_MPS
+
+        if (!isIdle) {
+            stationarySinceMs = 0L
+            val movingInterval = minOf(profile.movingPollMs, FAST_ACQUISITION_POLL_MS)
+            if (currentPollMs != movingInterval) {
+                currentPollMs = movingInterval
+                requestUpdates(movingInterval)
+            }
+            return
         }
-        if (desiredPoll != currentPollMs) {
-            currentPollMs = desiredPoll
-            requestUpdates(desiredPoll)
+
+        if (stationarySinceMs == 0L) {
+            stationarySinceMs = nowMs
+        } else if (nowMs - stationarySinceMs >= IDLE_HYSTERESIS_MS && currentPollMs != profile.idlePollMs) {
+            currentPollMs = profile.idlePollMs
+            requestUpdates(profile.idlePollMs)
         }
     }
 
@@ -207,6 +225,8 @@ class GnssLocationAdapter(
     private fun Location.toGeoFix(): GeoFix {
         val baroAlt = barometerAltitudeProvider()
         val stats = _satelliteStats.value
+        val vAcc = if (hasVerticalAccuracy()) verticalAccuracyMeters else 0f
+        val bAcc = if (hasBearingAccuracy()) bearingAccuracyDegrees else 0f
         return GeoFix(
             latitude = latitude,
             longitude = longitude,
@@ -218,11 +238,14 @@ class GnssLocationAdapter(
             satellitesUsed = stats.usedInFix,
             satellitesInView = stats.inView,
             hasBearing = hasBearing(),
+            bearingAccuracyDeg = bAcc,
+            verticalAccuracyMeters = vAcc,
             hasBarometerAltitude = baroAlt != null,
         )
     }
 
     companion object {
         private const val FAST_ACQUISITION_POLL_MS = 2_000L
+        private const val IDLE_HYSTERESIS_MS = 15_000L
     }
 }

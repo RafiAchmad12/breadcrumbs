@@ -17,6 +17,7 @@ data class InstrumentUiState(
     val isLocationProviderEnabled: Boolean = true,
     val currentFix: GeoFix? = null,
     val isDegradedAccuracy: Boolean = false,
+    val isStationaryLocked: Boolean = true,
     val lastFixAgeSeconds: Long = 0L,
     val isFixStale: Boolean = false,
     val satellitesUsed: Int = 0,
@@ -34,8 +35,10 @@ data class InstrumentUiState(
     val trailLatitudes: DoubleArray = DoubleArray(0),
     val trailLongitudes: DoubleArray = DoubleArray(0),
     val trailCount: Int = 0,
+    val trailVersion: Long = 0L,
     val sparklineAltitudes: FloatArray = FloatArray(0),
     val sparklineCount: Int = 0,
+    val sparklineVersion: Long = 0L,
     val reverseBacktrackActive: Boolean = false,
     val backtrackIndex: Int? = null,
     val arrivalTriggered: Boolean = false,
@@ -58,6 +61,7 @@ data class InstrumentUiState(
             isLocationProviderEnabled == other.isLocationProviderEnabled &&
             currentFix == other.currentFix &&
             isDegradedAccuracy == other.isDegradedAccuracy &&
+            isStationaryLocked == other.isStationaryLocked &&
             lastFixAgeSeconds == other.lastFixAgeSeconds &&
             isFixStale == other.isFixStale &&
             satellitesUsed == other.satellitesUsed &&
@@ -72,10 +76,9 @@ data class InstrumentUiState(
             totalAscentMeters == other.totalAscentMeters &&
             totalDescentMeters == other.totalDescentMeters &&
             currentElevationMeters == other.currentElevationMeters &&
-            trailLatitudes.contentEquals(other.trailLatitudes) &&
-            trailLongitudes.contentEquals(other.trailLongitudes) &&
+            trailVersion == other.trailVersion &&
             trailCount == other.trailCount &&
-            sparklineAltitudes.contentEquals(other.sparklineAltitudes) &&
+            sparklineVersion == other.sparklineVersion &&
             sparklineCount == other.sparklineCount &&
             reverseBacktrackActive == other.reverseBacktrackActive &&
             backtrackIndex == other.backtrackIndex &&
@@ -95,6 +98,7 @@ data class InstrumentUiState(
         result = 31 * result + isLocationProviderEnabled.hashCode()
         result = 31 * result + (currentFix?.hashCode() ?: 0)
         result = 31 * result + isDegradedAccuracy.hashCode()
+        result = 31 * result + isStationaryLocked.hashCode()
         result = 31 * result + lastFixAgeSeconds.hashCode()
         result = 31 * result + isFixStale.hashCode()
         result = 31 * result + satellitesUsed
@@ -109,10 +113,9 @@ data class InstrumentUiState(
         result = 31 * result + totalAscentMeters.hashCode()
         result = 31 * result + totalDescentMeters.hashCode()
         result = 31 * result + (currentElevationMeters?.hashCode() ?: 0)
-        result = 31 * result + trailLatitudes.contentHashCode()
-        result = 31 * result + trailLongitudes.contentHashCode()
+        result = 31 * result + trailVersion.hashCode()
         result = 31 * result + trailCount
-        result = 31 * result + sparklineAltitudes.contentHashCode()
+        result = 31 * result + sparklineVersion.hashCode()
         result = 31 * result + sparklineCount
         result = 31 * result + reverseBacktrackActive.hashCode()
         result = 31 * result + (backtrackIndex?.hashCode() ?: 0)

@@ -9,6 +9,7 @@ import com.trekkova.tk01.core.reducer.InstrumentAction
 import com.trekkova.tk01.core.reducer.InstrumentEvent
 import com.trekkova.tk01.core.reducer.InstrumentReducer
 import com.trekkova.tk01.platform.debug.SimulatedRoutePlayer
+import com.trekkova.tk01.platform.debug.Tk01TelemetryLog
 import com.trekkova.tk01.platform.feedback.TactileFeedbackEngine
 import com.trekkova.tk01.platform.location.GnssLocationAdapter
 import com.trekkova.tk01.platform.location.TrackingForegroundService
@@ -28,11 +29,12 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Locale
 
 /**
  * Application-scoped navigation engine shared by UI and [TrackingForegroundService].
- * Keeps GNSS, barometer, orientation, and atomic Room WAL persistence active in pocket even if
- * the Activity is backgrounded or destroyed while recording.
+ * Keeps GNSS, barometer, orientation, local telemetry diagnostics, and atomic Room WAL
+ * persistence active in pocket even if the Activity is backgrounded or destroyed.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class TrekkovaNavigationEngine private constructor(
@@ -40,6 +42,8 @@ class TrekkovaNavigationEngine private constructor(
 ) {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    val telemetryLog = Tk01TelemetryLog(appContext)
 
     private val repository = NavigationRepository.create(appContext)
     private val barometerAdapter = BarometerAdapter(appContext)
@@ -61,13 +65,17 @@ class TrekkovaNavigationEngine private constructor(
     val simSpeedMultiplier: StateFlow<Int> = _simSpeedMultiplier.asStateFlow()
 
     init {
+        telemetryLog.sensor(
+            "INIT mode=${orientationAdapter.activeMode} hasMag=${orientationAdapter.hasMagnetometer} " +
+                "hasAccel=${orientationAdapter.hasAccelerometer} hasBaro=${barometerAdapter.isAvailable}",
+        )
+
         scope.launch(Dispatchers.IO) {
             for (task in dbWriteQueue) {
                 task()
             }
         }
 
-        // Report real hardware compass capability immediately (MAGNETOMETER vs GPS_COG)
         dispatchInternal(
             InstrumentAction.CompassHardwareChanged(
                 source = if (orientationAdapter.hasMagnetometer) {
@@ -80,7 +88,6 @@ class TrekkovaNavigationEngine private constructor(
         )
         dispatchInternal(InstrumentAction.LocationProviderStateChanged(gnssAdapter.isGpsEnabled.value))
 
-        // Hydrate atomic Room WAL state across process restarts
         scope.launch {
             val (restoreAction, restoredSessionId) = withContext(Dispatchers.IO) {
                 val sid = repository.getActiveSessionId()
@@ -88,6 +95,10 @@ class TrekkovaNavigationEngine private constructor(
             }
             activeSessionId = restoredSessionId
             dispatchInternal(restoreAction)
+            telemetryLog.nav(
+                "RESTORE sid=$restoredSessionId wps=${restoreAction.waypoints.size} " +
+                    "crumbs=${restoreAction.breadcrumbs.size}",
+            )
             if (restoredSessionId != null) {
                 dispatchInternal(InstrumentAction.ToggleRecording(true))
             }
@@ -102,6 +113,7 @@ class TrekkovaNavigationEngine private constructor(
         scope.launch {
             gnssAdapter.isGpsEnabled.collect { enabled ->
                 if (_simSpeedMultiplier.value == 0) {
+                    telemetryLog.gnss("PROVIDER gpsEnabled=$enabled")
                     dispatchInternal(InstrumentAction.LocationProviderStateChanged(enabled))
                 }
             }
@@ -118,10 +130,35 @@ class TrekkovaNavigationEngine private constructor(
         scope.launch {
             gnssAdapter.fixes.collect { fix ->
                 if (_simSpeedMultiplier.value == 0) {
+                    val now = System.currentTimeMillis()
                     barometerAdapter.anchorToGnssAltitude(fix.altitudeMeters)
                     orientationAdapter.updateDeclinationFromFix(fix)
-                    gnssAdapter.updatePollingProfile(reducer.state.profile, fix)
-                    dispatchInternal(InstrumentAction.GnssFixReceived(fix, System.currentTimeMillis()))
+                    gnssAdapter.updatePollingProfile(reducer.state.profile, fix, now)
+                    val motionStill = orientationAdapter.isDeviceStationary
+                    telemetryLog.gnss(
+                        String.format(
+                            Locale.US,
+                            "RAW lat=%.6f lon=%.6f hAcc=%.1fm vAcc=%.1fm alt=%.1fm spd=%.2f brg=%.1f(has=%b) sats=%d/%d still=%s",
+                            fix.latitude,
+                            fix.longitude,
+                            fix.accuracyMeters,
+                            fix.verticalAccuracyMeters,
+                            fix.altitudeMeters,
+                            fix.speedMps,
+                            fix.bearingDeg,
+                            fix.hasBearing,
+                            fix.satellitesUsed,
+                            fix.satellitesInView,
+                            motionStill.toString(),
+                        ),
+                    )
+                    dispatchInternal(
+                        InstrumentAction.GnssFixReceived(
+                            fix = fix,
+                            nowEpochMs = now,
+                            deviceMotionStationary = motionStill,
+                        ),
+                    )
                     orientationAdapter.onGnssFixForFallback(fix)
                 }
             }
@@ -158,7 +195,13 @@ class TrekkovaNavigationEngine private constructor(
                 }
             }.collect { tick ->
                 dispatchInternal(InstrumentAction.LocationProviderStateChanged(true))
-                dispatchInternal(InstrumentAction.GnssFixReceived(tick.fix, System.currentTimeMillis()))
+                dispatchInternal(
+                    InstrumentAction.GnssFixReceived(
+                        fix = tick.fix,
+                        nowEpochMs = System.currentTimeMillis(),
+                        deviceMotionStationary = tick.fix.speedMps < 0.3f,
+                    ),
+                )
                 dispatchInternal(
                     InstrumentAction.HeadingSampleReceived(
                         rawHeadingDeg = tick.headingDeg,
@@ -168,7 +211,6 @@ class TrekkovaNavigationEngine private constructor(
             }
         }
 
-        // 1 Hz stale-fix safety clock (> 5s triggers LAST FIX: XXs AGO + uncertainty circle)
         scope.launch {
             while (true) {
                 delay(1_000L)
@@ -186,39 +228,50 @@ class TrekkovaNavigationEngine private constructor(
     }
 
     fun onLocationPermissionsResult(granted: Boolean) {
+        telemetryLog.gnss("PERM locationGranted=$granted")
         if (granted) {
             gnssAdapter.start(reducer.state.profile)
         }
     }
 
+    fun onPressDown(view: View) {
+        feedbackEngine.onPressDown(view)
+    }
+
     fun onBacklightTap(view: View) {
         feedbackEngine.onBacklightTap(view)
         dispatchInternal(InstrumentAction.CycleBacklight)
+        telemetryLog.haptic("BACKLIGHT -> ${reducer.state.backlightMode}")
     }
 
     fun onMarkTap(view: View) {
         feedbackEngine.onMarkWaypoint(view)
         dispatchInternal(InstrumentAction.MarkWaypointTap(System.currentTimeMillis()))
+        telemetryLog.haptic("MARK tap stamp=${reducer.state.activeStampType} wps=${reducer.state.waypoints.size}")
     }
 
     fun onMarkLongPress() {
         feedbackEngine.onMarkCycleStamp()
         dispatchInternal(InstrumentAction.MarkWaypointLongPress)
+        telemetryLog.haptic("STAMP -> ${reducer.state.activeStampType}")
     }
 
     fun onZoomStep(zoomIn: Boolean, view: View) {
         feedbackEngine.onControlClick(view)
         dispatchInternal(if (zoomIn) InstrumentAction.ZoomIn else InstrumentAction.ZoomOut)
+        telemetryLog.haptic("ZOOM -> ${reducer.state.rangeScale.label}")
     }
 
     fun onCycleTarget(forward: Boolean) {
         feedbackEngine.onMarkCycleStamp()
         dispatchInternal(InstrumentAction.CycleActiveTarget(forward))
+        telemetryLog.haptic("TARGET -> ${reducer.state.activeTarget?.label ?: "BACKTRACK"}")
     }
 
     fun onViewModeTap(view: View) {
         feedbackEngine.onControlClick(view)
         dispatchInternal(InstrumentAction.CycleViewMode)
+        telemetryLog.haptic("VIEW -> ${reducer.state.viewMode}")
     }
 
     fun onViewModeLongPress() {
@@ -227,22 +280,26 @@ class TrekkovaNavigationEngine private constructor(
         if (_simSpeedMultiplier.value == 0 && gnssAdapter.hasLocationPermission()) {
             gnssAdapter.start(reducer.state.profile)
         }
+        telemetryLog.haptic("PROFILE -> ${reducer.state.profile}")
     }
 
     fun onToggleRecording(recording: Boolean) {
         feedbackEngine.onRecordLatch()
         dispatchInternal(InstrumentAction.ToggleRecording(recording))
+        telemetryLog.haptic("REC -> $recording")
     }
 
     fun onRangeWheelStep(zoomIn: Boolean) {
         feedbackEngine.onWheelNotch()
         dispatchInternal(if (zoomIn) InstrumentAction.ZoomIn else InstrumentAction.ZoomOut)
+        telemetryLog.haptic("WHEEL -> ${reducer.state.rangeScale.label}")
     }
 
     fun onSelectRangeScale(scale: RangeScale) {
         if (scale != reducer.state.rangeScale) {
             feedbackEngine.onWheelNotch()
             dispatchInternal(InstrumentAction.SetRangeScale(scale))
+            telemetryLog.haptic("WHEEL_SNAP -> ${scale.label}")
         }
     }
 
@@ -254,6 +311,7 @@ class TrekkovaNavigationEngine private constructor(
             else -> 0
         }
         _simSpeedMultiplier.value = next
+        telemetryLog.nav("SIM_MODE speed=${next}x")
         if (next == 0) {
             dispatchInternal(
                 InstrumentAction.CompassHardwareChanged(
@@ -278,6 +336,22 @@ class TrekkovaNavigationEngine private constructor(
 
         for (event in result.events) {
             when (event) {
+                is InstrumentEvent.FixProcessed -> {
+                    telemetryLog.nav(
+                        String.format(
+                            Locale.US,
+                            "FIX hAcc=%.1f jump=%.2fm spike=%b stillLock=%b degraded=%b trailAdd=%b totalDist=%.1fm",
+                            event.rawAccuracyMeters,
+                            event.jumpMeters,
+                            event.rejectedSpike,
+                            event.stationaryLocked,
+                            event.isDegraded,
+                            event.trailAppended,
+                            result.state.totalDistanceMeters,
+                        ),
+                    )
+                }
+
                 is InstrumentEvent.RecordingStateChanged -> {
                     val profile = result.state.profile
                     if (event.isRecording) {
@@ -298,6 +372,7 @@ class TrekkovaNavigationEngine private constructor(
 
                 is InstrumentEvent.WaypointCreated -> {
                     val profile = result.state.profile
+                    telemetryLog.nav("WP_SAVED label=${event.waypoint.label} home=${event.waypoint.isHomeAnchor}")
                     dbWriteQueue.trySend {
                         val sid = activeSessionId ?: repository.ensureActiveSession(profile).also {
                             activeSessionId = it
@@ -323,6 +398,7 @@ class TrekkovaNavigationEngine private constructor(
                 }
 
                 is InstrumentEvent.ArrivalReached -> {
+                    telemetryLog.nav("ARRIVAL target=${event.target.label} dist=${event.distanceMeters}m")
                     feedbackEngine.onArrival()
                 }
             }

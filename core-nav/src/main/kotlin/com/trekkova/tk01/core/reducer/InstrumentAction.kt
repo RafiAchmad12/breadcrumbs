@@ -33,6 +33,7 @@ sealed interface InstrumentAction {
     data class GnssFixReceived(
         val fix: GeoFix,
         val nowEpochMs: Long = fix.timestampEpochMs,
+        val deviceMotionStationary: Boolean? = null,
     ) : InstrumentAction
 
     data class HeadingSampleReceived(
@@ -80,6 +81,15 @@ sealed interface InstrumentEvent {
     ) : InstrumentEvent
 
     data class RecordingStateChanged(val isRecording: Boolean) : InstrumentEvent
+
+    data class FixProcessed(
+        val rawAccuracyMeters: Float,
+        val jumpMeters: Double,
+        val rejectedSpike: Boolean,
+        val stationaryLocked: Boolean,
+        val isDegraded: Boolean,
+        val trailAppended: Boolean,
+    ) : InstrumentEvent
 }
 
 data class ReductionResult(
