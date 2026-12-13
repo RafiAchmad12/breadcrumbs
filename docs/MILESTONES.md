@@ -41,9 +41,9 @@
 - [x] Verify `./gradlew :app:assembleDebug` succeeds
 
 ## Milestone 4 — `:app` Machined Tactile Control Deck & Full App Wiring
-- [ ] `TactileControlDeck.kt` (Safety Orange `MARK WAYPOINT` key w/ `3.dp` depression, `ZOOM -/+` rocker, `VIEW MODE` button, `REC TRACK` bistable latch + `#34D399` LED, `RANGE SCALE` `28.dp` knurled wheel, status footer)
-- [ ] Wire `InstrumentViewModel` / state holder to `TrackingForegroundService`, Room WAL DB, sensors, `SimulatedRoutePlayer`, and runtime location/notification permissions
-- [ ] Verify `./gradlew :app:assembleDebug` and install onto physical Android device via `adb`
+- [x] `TactileControlDeck.kt` (Safety Orange `MARK WAYPOINT` key w/ `3.dp` depression, `ZOOM -/+` rocker, `VIEW MODE` button, `REC TRACK` bistable latch + `#34D399` LED, `RANGE SCALE` `28.dp` knurled wheel, status footer)
+- [x] Wire `InstrumentViewModel` / state holder to `TrackingForegroundService`, Room WAL DB, sensors, `SimulatedRoutePlayer`, and runtime location/notification permissions
+- [x] Verify `./gradlew :app:assembleDebug` and install onto physical Android device via `adb`
 
 ## Milestone 5 — Physical Android Device QA & Field Protocol
 - [ ] Verify `adb` install, runtime permissions, and zero prohibited permissions

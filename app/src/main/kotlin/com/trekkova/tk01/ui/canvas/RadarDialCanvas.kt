@@ -31,6 +31,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 private const val MAX_RENDER_BREADCRUMBS = 512
+private const val MAX_WAYPOINT_LABELS = 32
 
 private val CARDINAL_ANGLES = floatArrayOf(0f, 45f, 90f, 135f, 180f, 225f, 270f, 315f)
 private val CARDINAL_NAMES = arrayOf("N", "NE", "E", "SE", "S", "SW", "W", "NW")
@@ -50,6 +51,7 @@ fun RadarDialCanvas(
     // Pre-allocated render buffers & reusable Paths (zero GC inside DrawScope)
     val projectedTrailXY = remember { FloatArray(MAX_RENDER_BREADCRUMBS * 2) }
     val targetXY = remember { FloatArray(2) }
+    val occupiedLabelRects = remember { FloatArray(MAX_WAYPOINT_LABELS * 4) }
     val trailPath = remember { Path() }
     val clipCirclePath = remember { Path() }
     val arrowPath = remember { Path() }
@@ -268,6 +270,16 @@ fun RadarDialCanvas(
         }
 
         val fix = state.currentFix
+        // Track occupied label boxes (start with center YOU label zone so waypoints never collide with YOU)
+        var occupiedCount = 0
+        val youTriH = 9.dp.toPx()
+        val youLabelTop = cy + youTriH + 2.dp.toPx()
+        occupiedLabelRects[0] = cx - youLayout.size.width * 0.6f - 4.dp.toPx()
+        occupiedLabelRects[1] = cy - youTriH - 4.dp.toPx()
+        occupiedLabelRects[2] = cx + youLayout.size.width * 0.6f + 4.dp.toPx()
+        occupiedLabelRects[3] = youLabelTop + youLayout.size.height + 4.dp.toPx()
+        occupiedCount = 1
+
         if (fix != null) {
             // 4. Stale GNSS uncertainty circle (Spec Section 2.4)
             if (state.isFixStale) {
@@ -355,7 +367,7 @@ fun RadarDialCanvas(
                     )
                 }
 
-                // Non-target waypoint dots inside radar circle
+                // Non-target waypoint dots inside radar circle (de-conflicted against YOU & prior labels)
                 for (i in state.waypoints.indices) {
                     val wp = state.waypoints[i]
                     if (wp.id == state.activeTargetId) continue
@@ -380,10 +392,28 @@ fun RadarDialCanvas(
                             center = Offset(wx, wy),
                         )
                         val wl = waypointLayouts[i]
-                        drawText(
-                            textLayoutResult = wl,
-                            topLeft = Offset(wx + 6.dp.toPx(), wy - wl.size.height * 0.5f),
-                        )
+                        val lw = wl.size.width.toFloat()
+                        val lh = wl.size.height.toFloat()
+                        val pad = 6.dp.toPx()
+                        // Try right, left, above, below offsets to avoid overlapping YOU or another waypoint
+                        val candX = floatArrayOf(wx + pad, wx - pad - lw, wx - lw * 0.5f, wx - lw * 0.5f)
+                        val candY = floatArrayOf(wy - lh * 0.5f, wy - lh * 0.5f, wy - pad - lh, wy + pad)
+                        for (c in 0..3) {
+                            val lx = candX[c]
+                            val ly = candY[c]
+                            if (!overlapsOccupied(occupiedLabelRects, occupiedCount, lx, ly, lx + lw, ly + lh)) {
+                                drawText(textLayoutResult = wl, topLeft = Offset(lx, ly))
+                                if (occupiedCount < MAX_WAYPOINT_LABELS) {
+                                    val base = occupiedCount * 4
+                                    occupiedLabelRects[base] = lx
+                                    occupiedLabelRects[base + 1] = ly
+                                    occupiedLabelRects[base + 2] = lx + lw
+                                    occupiedLabelRects[base + 3] = ly + lh
+                                    occupiedCount++
+                                }
+                                break
+                            }
+                        }
                     }
                 }
             }
@@ -436,12 +466,28 @@ fun RadarDialCanvas(
                 drawPath(arrowPath, color = palette.primaryInk)
 
                 val wpLayout = waypointLayouts[targetIndex]
+                val tlw = wpLayout.size.width.toFloat()
+                val tlh = wpLayout.size.height.toFloat()
+                val targetLabelX = (pinX - tlw * 0.5f).coerceIn(8f, size.width - tlw - 8f)
+                val targetLabelYBelow = (pinY + 8.dp.toPx()).coerceAtMost(size.height - tlh - 4f)
+                val targetLabelYAbove = (poleTopY - tlh - 4.dp.toPx()).coerceAtLeast(4f)
+                val finalTargetY = if (
+                    overlapsOccupied(
+                        occupiedLabelRects,
+                        occupiedCount,
+                        targetLabelX,
+                        targetLabelYBelow,
+                        targetLabelX + tlw,
+                        targetLabelYBelow + tlh,
+                    )
+                ) {
+                    targetLabelYAbove
+                } else {
+                    targetLabelYBelow
+                }
                 drawText(
                     textLayoutResult = wpLayout,
-                    topLeft = Offset(
-                        (pinX - wpLayout.size.width * 0.5f).coerceIn(8f, size.width - wpLayout.size.width - 8f),
-                        (pinY + 8.dp.toPx()).coerceAtMost(size.height - wpLayout.size.height - 4f),
-                    ),
+                    topLeft = Offset(targetLabelX, finalTargetY),
                 )
 
                 // Vector arrow from YOU toward active target
@@ -540,4 +586,21 @@ private fun ringLabelsFor(scale: RangeScale): List<String> = when (scale) {
     RangeScale.M250 -> listOf("85m", "170m", "250m")
     RangeScale.M500 -> listOf("165m", "335m", "500m")
     RangeScale.M1000 -> listOf("330m", "665m", "1km")
+}
+
+private fun overlapsOccupied(
+    rects: FloatArray,
+    count: Int,
+    left: Float,
+    top: Float,
+    right: Float,
+    bottom: Float,
+): Boolean {
+    for (i in 0 until count) {
+        val b = i * 4
+        if (left < rects[b + 2] && right > rects[b] && top < rects[b + 3] && bottom > rects[b + 1]) {
+            return true
+        }
+    }
+    return false
 }

@@ -1,5 +1,6 @@
 package com.trekkova.tk01.ui.canvas
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -95,12 +96,16 @@ private fun TelemetryBox(
 ) {
     Box(
         modifier = modifier
+            .background(
+                color = palette.primaryInk.copy(alpha = 0.05f),
+                shape = RoundedCornerShape(6.dp),
+            )
             .border(
                 width = 1.dp,
                 color = palette.primaryInk.copy(alpha = 0.72f),
-                shape = RoundedCornerShape(5.dp),
+                shape = RoundedCornerShape(6.dp),
             )
-            .padding(horizontal = 4.dp, vertical = 3.dp),
+            .padding(horizontal = 5.dp, vertical = 3.5.dp),
         contentAlignment = Alignment.CenterStart,
     ) {
         Text(

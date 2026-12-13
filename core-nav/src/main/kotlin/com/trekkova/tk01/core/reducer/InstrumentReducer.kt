@@ -180,6 +180,10 @@ class InstrumentReducer(
                 }
             }
 
+            is InstrumentAction.SatellitesChanged -> {
+                state.copy(satellitesUsed = action.satellitesUsed)
+            }
+
             is InstrumentAction.RestorePersistedState -> {
                 restoreState(action)
             }

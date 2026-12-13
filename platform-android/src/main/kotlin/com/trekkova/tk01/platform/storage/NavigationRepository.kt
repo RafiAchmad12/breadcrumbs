@@ -1,5 +1,6 @@
 package com.trekkova.tk01.platform.storage
 
+import android.content.Context
 import com.trekkova.tk01.core.model.ActivityProfile
 import com.trekkova.tk01.core.model.BreadcrumbPoint
 import com.trekkova.tk01.core.model.Waypoint
@@ -9,6 +10,7 @@ import com.trekkova.tk01.core.reducer.InstrumentAction
 class NavigationRepository(
     private val dao: NavigationDao,
 ) {
+    suspend fun getActiveSessionId(): Long? = dao.getActiveSession()?.id
     suspend fun ensureActiveSession(
         profile: ActivityProfile,
         startedAtEpochMs: Long = System.currentTimeMillis(),
@@ -64,5 +66,11 @@ class NavigationRepository(
             totalAscentMeters = activeSession?.totalAscentMeters ?: 0f,
             totalDescentMeters = activeSession?.totalDescentMeters ?: 0f,
         )
+    }
+
+    companion object {
+        fun create(context: Context): NavigationRepository {
+            return NavigationRepository(TrekkovaDatabase.getInstance(context).navigationDao())
+        }
     }
 }

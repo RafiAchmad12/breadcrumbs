@@ -46,18 +46,18 @@ fun ElevationSparkline(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(44.dp)
+            .height(46.dp)
             .border(
                 width = 1.dp,
                 color = palette.primaryInk.copy(alpha = 0.72f),
-                shape = RoundedCornerShape(5.dp),
+                shape = RoundedCornerShape(6.dp),
             )
             .padding(horizontal = 6.dp, vertical = 3.dp),
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
-            val topPad = 12.dp.toPx()
+            val topPad = 15.dp.toPx()
             val bottomPad = 2.dp.toPx()
             val usableH = (h - topPad - bottomPad).coerceAtLeast(6f)
 

@@ -39,6 +39,8 @@ sealed interface InstrumentAction {
 
     data class TickClock(val nowEpochMs: Long) : InstrumentAction
 
+    data class SatellitesChanged(val satellitesUsed: Int) : InstrumentAction
+
     data class RestorePersistedState(
         val waypoints: List<Waypoint>,
         val breadcrumbs: List<BreadcrumbPoint>,
