@@ -1,0 +1,53 @@
+package com.trekkova.tk01.core.math
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+
+class ElevationTrackerTest {
+    @Test
+    fun `plus-minus 2m GNSS elevation noise yields 0m ascent and 0m descent`() {
+        val tracker = ElevationTracker()
+        tracker.update(100.0, hasBarometer = false)
+
+        val noisySamples = listOf(101.8, 98.3, 102.0, 98.1, 100.5, 99.0, 101.9, 98.2)
+        for (alt in noisySamples) {
+            assertFalse(tracker.update(alt, hasBarometer = false))
+        }
+
+        assertEquals(0f, tracker.totalAscentMeters, 1e-4f)
+        assertEquals(0f, tracker.totalDescentMeters, 1e-4f)
+        assertEquals(1, tracker.count)
+    }
+
+    @Test
+    fun `crossing 3_5m GNSS and 1_5m barometer deadbands updates totals and sparkline`() {
+        val tracker = ElevationTracker()
+        tracker.update(100.0, hasBarometer = false)
+
+        assertTrue(tracker.update(104.0, hasBarometer = false))
+        assertEquals(4.0f, tracker.totalAscentMeters, 1e-4f)
+        assertEquals(0f, tracker.totalDescentMeters, 1e-4f)
+
+        // 2.0m drop ignored on GNSS-only, accepted when barometer active
+        assertFalse(tracker.update(102.0, hasBarometer = false))
+        assertTrue(tracker.update(102.0, hasBarometer = true))
+        assertEquals(2.0f, tracker.totalDescentMeters, 1e-4f)
+    }
+
+    @Test
+    fun `sparkline ring buffer preserves latest 60 points in order`() {
+        val tracker = ElevationTracker()
+        for (i in 0 until 75) {
+            tracker.update(i * 5.0, hasBarometer = false)
+        }
+        assertEquals(60, tracker.count)
+
+        val dest = FloatArray(60)
+        val copied = tracker.copySparklineInto(dest)
+        assertEquals(60, copied)
+        assertEquals(15 * 5.0f, dest[0], 1e-4f)
+        assertEquals(74 * 5.0f, dest[59], 1e-4f)
+    }
+}

@@ -13,13 +13,13 @@
 - [x] Verify initial Gradle sync & module compilation (`./gradlew :core-nav:test :platform-android:assembleDebug :app:assembleDebug`)
 
 ## Milestone 1 — `:core-nav` Pure Kotlin Navigation Math & State Machine
-- [ ] `NavigationMath.kt` (Haversine distance, forward azimuth, planar `(dx, dy)` meters, Heading-Up rotation)
-- [ ] `CircularSmoother.kt` (`sin/cos` circular EMA, `alpha = 0.15f`)
-- [ ] `AccuracyGate.kt` & `StationaryFilter.kt` (`max(minStepMeters, accuracy * 0.6f)`)
-- [ ] `ElevationTracker.kt` (`3.5m` GNSS / `1.5m` barometer hysteresis + 60-point sparkline buffer)
-- [ ] `ActivityProfile.kt` (`FISH`, `HIKE`, `RIDE`), `HardwareModels.kt`, `InstrumentUiState.kt`, `InstrumentReducer.kt`
-- [ ] JUnit 5 test suite (distance/bearing, `359° -> 1°` wrap, 50-fix stationary jitter gate, `±2m` elevation noise deadband)
-- [ ] Verify `./gradlew :core-nav:test` passes & zero `android.*` imports
+- [x] `NavigationMath.kt` (Haversine distance, forward azimuth, planar `(dx, dy)` meters, Heading-Up rotation)
+- [x] `CircularSmoother.kt` (`sin/cos` circular EMA, `alpha = 0.15f`)
+- [x] `AccuracyGate.kt` & `StationaryFilter.kt` (`max(minStepMeters, accuracy * 0.6f)`)
+- [x] `ElevationTracker.kt` (`3.5m` GNSS / `1.5m` barometer hysteresis + 60-point sparkline buffer)
+- [x] `ActivityProfile.kt` (`FISH`, `HIKE`, `RIDE`), `HardwareModels.kt`, `InstrumentUiState.kt`, `InstrumentReducer.kt`
+- [x] JUnit 5 test suite (distance/bearing, `359° -> 1°` wrap, 50-fix stationary jitter gate, `±2m` elevation noise deadband)
+- [x] Verify `./gradlew :core-nav:test` passes & zero `android.*` imports
 
 ## Milestone 2 — `:platform-android` Persistence, Sensors, Foreground Service & Haptics
 - [ ] Room SQLite database (`TrekkovaDatabase`, `Entities`, `NavigationDao`) with `JournalMode.WRITE_AHEAD_LOGGING`
