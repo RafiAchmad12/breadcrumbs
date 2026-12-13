@@ -22,15 +22,15 @@
 - [x] Verify `./gradlew :core-nav:test` passes & zero `android.*` imports
 
 ## Milestone 2 — `:platform-android` Persistence, Sensors, Foreground Service & Haptics
-- [ ] Room SQLite database (`TrekkovaDatabase`, `Entities`, `NavigationDao`) with `JournalMode.WRITE_AHEAD_LOGGING`
-- [ ] `GnssLocationAdapter.kt` (`LocationManager.GPS_PROVIDER`, `GnssStatus.Callback`, stale-fix elapsed timer)
-- [ ] `OrientationSensorAdapter.kt` (`TYPE_ROTATION_VECTOR` + GPS-COG fallback at `>= 1.0f m/s`)
-- [ ] `BarometerAdapter.kt` (`TYPE_PRESSURE` relative altitude fusion)
-- [ ] `TrackingForegroundService.kt` (`foregroundServiceType="location"`, persistent status notification)
-- [ ] `TactileFeedbackEngine.kt` (`VibrationEffect.Composition` with API 26 fallback + offline `SoundPool` clicks)
-- [ ] `SimulatedRoutePlayer.kt` (1x / 5x bike-to-riverbank test route)
-- [ ] Strict `AndroidManifest.xml` audit (zero `INTERNET`, `ACCESS_NETWORK_STATE`, `READ_CONTACTS`, `ACCESS_BACKGROUND_LOCATION`)
-- [ ] Verify `./gradlew :platform-android:testDebugUnitTest` passes
+- [x] Room SQLite database (`TrekkovaDatabase`, `Entities`, `NavigationDao`) with `JournalMode.WRITE_AHEAD_LOGGING`
+- [x] `GnssLocationAdapter.kt` (`LocationManager.GPS_PROVIDER`, `GnssStatus.Callback`, stale-fix elapsed timer)
+- [x] `OrientationSensorAdapter.kt` (`TYPE_ROTATION_VECTOR` + GPS-COG fallback at `>= 1.0f m/s`)
+- [x] `BarometerAdapter.kt` (`TYPE_PRESSURE` relative altitude fusion)
+- [x] `TrackingForegroundService.kt` (`foregroundServiceType="location"`, persistent status notification)
+- [x] `TactileFeedbackEngine.kt` (`VibrationEffect.Composition` with API 26 fallback + offline `SoundPool` clicks)
+- [x] `SimulatedRoutePlayer.kt` (1x / 5x bike-to-riverbank test route)
+- [x] Strict `AndroidManifest.xml` audit (zero `INTERNET`, `ACCESS_NETWORK_STATE`, `READ_CONTACTS`, `ACCESS_BACKGROUND_LOCATION`)
+- [x] Verify `./gradlew :platform-android:testDebugUnitTest` passes
 
 ## Milestone 3 — `:app` 120Hz Monochrome LCD Canvas & Backlight Themes
 - [ ] `InstrumentTheme.kt` (`TRANSFLECTIVE_DAY`, `EL_CYAN`, `NIGHT_AMBER`, `180ms` phosphor transition, chassis tokens)
