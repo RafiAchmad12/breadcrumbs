@@ -1,0 +1,23 @@
+# Gradle & Build outputs
+.gradle/
+build/
+*/build/
+!gradle/wrapper/gradle-wrapper.jar
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# Local IDE & SDK paths
+local.properties
+.idea/
+*.iml
+.cxx/
+captures/
+*.hprof
+
+# OS / Temp
+.DS_Store
+*~
+*.swp
+/tmp/
