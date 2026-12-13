@@ -33,12 +33,12 @@
 - [x] Verify `./gradlew :platform-android:testDebugUnitTest` passes
 
 ## Milestone 3 — `:app` 120Hz Monochrome LCD Canvas & Backlight Themes
-- [ ] `InstrumentTheme.kt` (`TRANSFLECTIVE_DAY`, `EL_CYAN`, `NIGHT_AMBER`, `180ms` phosphor transition, chassis tokens)
-- [ ] Top 65% LCD shell (`TREKKOVA // TK-01 • WAYFINDER`, `±accuracy` pill, `OFFLINE GPS` / `LAST FIX: XXs AGO` banner)
-- [ ] `RadarDialCanvas.kt` (zero-allocation `FloatArray` breadcrumbs, 360° rotating degree bezel, concentric range rings, dashed uncertainty circle, waypoint pins, target vector arrow, corner `HEADING`)
-- [ ] `COMPASS` (large vector) & `TRIP` (trip stats) alternate view modes
-- [ ] `TelemetryBar.kt` (3x2 tabular monospace boxes) & `ElevationSparkline.kt` (`▲/▼` + total distance)
-- [ ] Verify `./gradlew :app:assembleDebug` succeeds
+- [x] `InstrumentTheme.kt` (`TRANSFLECTIVE_DAY`, `EL_CYAN`, `NIGHT_AMBER`, `180ms` phosphor transition, chassis tokens)
+- [x] Top 65% LCD shell (`TREKKOVA TK-01 • WAYFINDER`, `±accuracy` pill, `OFFLINE GPS` / `LAST FIX: XXs AGO` banner)
+- [x] `RadarDialCanvas.kt` (zero-allocation `FloatArray` breadcrumbs, 360° rotating degree bezel, concentric range rings, dashed uncertainty circle, waypoint pins, target vector arrow, corner `HEADING`)
+- [x] `COMPASS` (large vector) & `TRIP` (trip stats) alternate view modes
+- [x] `TelemetryBar.kt` (3x2 tabular monospace boxes) & `ElevationSparkline.kt` (`▲/▼` + total distance)
+- [x] Verify `./gradlew :app:assembleDebug` succeeds
 
 ## Milestone 4 — `:app` Machined Tactile Control Deck & Full App Wiring
 - [ ] `TactileControlDeck.kt` (Safety Orange `MARK WAYPOINT` key w/ `3.dp` depression, `ZOOM -/+` rocker, `VIEW MODE` button, `REC TRACK` bistable latch + `#34D399` LED, `RANGE SCALE` `28.dp` knurled wheel, status footer)
