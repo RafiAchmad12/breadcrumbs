@@ -36,3 +36,8 @@ Source images:
 - **Right**: `RANGE SCALE` title, vertical ticks (`50m`, `100m`, `250m`, `500m`, `1km`), and knurled cylindrical wheel inside a recessed vertical track.
 - **Footer Strip** (bottom chassis bezel):
   - `BACKLIGHT: DAY | EL CYAN | AMBER • COMPASS: CALIBRATED | GPS-COG • WAYPOINTS: X/100`.
+- **Mode & Target Switching Adaptation (User Confirmed)**:
+  - Keep visual UI/UX faithful to `docs/references/` mockups.
+  - Use lower-deck button combos cleanly for switching modes/targets without touching the LCD:
+    - `VIEW MODE` tap: cycle `COMPASS` -> `TRAIL` -> `TRIP`; long press: cycle `FISH` -> `HIKE` -> `RIDE`
+    - `ZOOM +` / `ZOOM -` tap: step range scale; long press `ZOOM +` / `ZOOM -`: cycle `activeTarget` forward/backward across saved waypoints (and `HIKE` reverse backtrack anchor when active)

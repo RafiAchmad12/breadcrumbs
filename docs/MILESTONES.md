@@ -9,8 +9,8 @@
 ## Milestone 0 — Repository, Agent Env & Multi-Module Gradle Setup
 - [x] Read & analyze Master Spec v1.0 and reference UI/UX mockups
 - [x] Set up `AGENTS.md`, `.agents/skills/*`, `.gitignore`, and Conventional Commit workflow
-- [ ] Scaffold 3-module Gradle workspace (`:core-nav`, `:platform-android`, `:app`), `libs.versions.toml`, Gradle wrapper, and `local.properties`
-- [ ] Verify initial Gradle sync & module compilation (`./gradlew help`)
+- [x] Scaffold 3-module Gradle workspace (`:core-nav`, `:platform-android`, `:app`), `libs.versions.toml`, Gradle wrapper, and `local.properties`
+- [x] Verify initial Gradle sync & module compilation (`./gradlew :core-nav:test :platform-android:assembleDebug :app:assembleDebug`)
 
 ## Milestone 1 — `:core-nav` Pure Kotlin Navigation Math & State Machine
 - [ ] `NavigationMath.kt` (Haversine distance, forward azimuth, planar `(dx, dy)` meters, Heading-Up rotation)

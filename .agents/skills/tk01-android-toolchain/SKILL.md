@@ -9,13 +9,13 @@ description: >-
 
 ## 1. Local Toolchain Paths (Verified on Host)
 
-- **Java (SDKMAN)**: `/home/rafi/.sdkman/candidates/java/current` (OpenJDK `25.0.5.1+2-LTS`)
+- **Java (SDKMAN)**: `/home/rafi/.sdkman/candidates/java/current` (OpenJDK `25.0.5.1+2-LTS`; use `JvmTarget.JVM_17` instead of `jvmToolchain(17)` so Gradle compiles with JDK 25 without downloading a separate JDK 17)
 - **Gradle (SDKMAN)**: `/home/rafi/.sdkman/candidates/gradle/current` (`Gradle 9.9.4`)
 - **Kotlin (SDKMAN)**: `/home/rafi/.sdkman/candidates/kotlin/current` (`2.5.0`)
 - **Android SDK**: `/home/rafi/Android/Sdk`
   - Installed: `build-tools;36.0.0`, `platforms;android-37.0`, `sources;android-37.0`, `platform-tools`, `cmdline-tools;latest`
   - **Target Device**: Physical Android device connected via `adb` (USB or wireless debugging) — emulator system images are not used.
-  - Note: `platforms;android-35` is not pre-installed. Configure `compileSdk = 37` (or `36`) with `targetSdk = 35` and `minSdk = 26`, or install `platforms;android-35` once with network.
+  - Project targets `compileSdk = 37`, `targetSdk = 35`, `minSdk = 26` (`android.suppressUnsupportedCompileSdk=37.0` in `gradle.properties`).
 
 ## 2. Sandbox & Environment Helper
 
