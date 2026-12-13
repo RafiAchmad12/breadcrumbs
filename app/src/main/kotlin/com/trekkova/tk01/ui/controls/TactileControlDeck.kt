@@ -839,7 +839,14 @@ private fun ChassisFooterBar(
     onLongPress: () -> Unit,
 ) {
     val simSuffix = if (simSpeedMultiplier > 0) " • SIM ${simSpeedMultiplier}x" else ""
-    val footerText = "BACKLIGHT: ${state.backlightMode.footerLabel} • COMPASS: ${state.compassSource.footerLabel} • WAYPOINTS: ${state.waypoints.size}/100$simSuffix"
+    val compassLabel = when {
+        state.compassNeedsCalibration -> "CAL NEEDED"
+        state.compassSource == com.trekkova.tk01.core.model.CompassSource.GPS_COG &&
+            (state.currentFix?.speedMps ?: 0f) < com.trekkova.tk01.core.model.ActivityProfile.GPS_COG_MIN_SPEED_MPS &&
+            simSpeedMultiplier == 0 -> "GPS-COG (WALK)"
+        else -> state.compassSource.footerLabel
+    }
+    val footerText = "BACKLIGHT: ${state.backlightMode.footerLabel} • COMPASS: $compassLabel • WAYPOINTS: ${state.waypoints.size}/100$simSuffix"
 
     Box(
         modifier = Modifier

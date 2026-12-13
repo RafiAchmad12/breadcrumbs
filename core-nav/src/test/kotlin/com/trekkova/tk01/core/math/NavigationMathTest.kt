@@ -6,13 +6,20 @@ import org.junit.jupiter.api.Test
 
 class NavigationMathTest {
     @Test
-    fun `distanceMeters returns zero for identical coordinates and accurate field span`() {
+    fun `distanceMeters returns zero for identical coordinates and accurate WGS84 Vincenty span`() {
         val zero = NavigationMath.distanceMeters(-6.2000, 106.8166, -6.2000, 106.8166)
         assertEquals(0.0, zero, 1e-6)
 
-        // ~0.001 deg latitude is ~111.195 m on Earth sphere (R = 6,371,000 m)
-        val span = NavigationMath.distanceMeters(0.0, 0.0, 0.001, 0.0)
-        assertEquals(111.195, span, 0.25)
+        // WGS84 ellipsoid 0.001 deg latitude at equator is ~110.574 m (vs 111.319 m along equator)
+        val meridional = NavigationMath.distanceMeters(0.0, 0.0, 0.001, 0.0)
+        assertEquals(110.574, meridional, 0.05)
+
+        val equatorial = NavigationMath.distanceMeters(0.0, 0.0, 0.0, 0.001)
+        assertEquals(111.319, equatorial, 0.05)
+
+        // High-latitude 1 deg longitude span (~55.80 km at 60 deg N)
+        val highLat = NavigationMath.distanceMeters(60.0, 0.0, 60.0, 1.0)
+        assertEquals(55_800.0, highLat, 5.0)
     }
 
     @Test

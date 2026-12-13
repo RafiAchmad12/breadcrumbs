@@ -148,15 +148,22 @@ private fun LcdHeaderBar(
 
         Spacer(modifier = Modifier.height(3.dp))
 
-        val isStale = state.isFixStale
-        val pillBg = if (isStale) palette.warningPillBg else palette.statusPillBg
-        val pillInk = if (isStale) palette.warningPillInk else palette.statusPillInk
+        val showWarning = !state.isLocationProviderEnabled || state.isFixStale || state.isDegradedAccuracy
+        val pillBg = if (showWarning) palette.warningPillBg else palette.statusPillBg
+        val pillInk = if (showWarning) palette.warningPillInk else palette.statusPillInk
+        val satLabel = if (state.satellitesInView > 0) {
+            "${state.satellitesUsed}/${state.satellitesInView} SATS"
+        } else {
+            "${state.satellitesUsed} SATS"
+        }
         val statusText = when {
-            isStale -> "LAST FIX: ${state.lastFixAgeSeconds}s AGO • GNSS SIGNAL STALLED"
-            fix == null -> "OFFLINE GPS: SEARCHING (${state.satellitesUsed} SATS) • ${state.profile.name}"
+            !state.isLocationProviderEnabled -> "GPS DISABLED • ENABLE DEVICE LOCATION"
+            state.isFixStale -> "LAST FIX: ${state.lastFixAgeSeconds}s AGO • GNSS SIGNAL STALLED"
+            fix == null -> "OFFLINE GPS: SEARCHING ($satLabel) • ${state.profile.name}"
+            state.isDegradedAccuracy -> "WEAK GPS (±${Formatters.formatAccuracy(fix.accuracyMeters)}) • $satLabel"
             else -> {
                 val trackStr = if (state.isRecording) "ACTIVE" else "STANDBY"
-                "OFFLINE GPS: 3D FIX (${state.satellitesUsed} SATS) • TRACKING: $trackStr"
+                "OFFLINE GPS: 3D FIX ($satLabel) • TRACKING: $trackStr"
             }
         }
 

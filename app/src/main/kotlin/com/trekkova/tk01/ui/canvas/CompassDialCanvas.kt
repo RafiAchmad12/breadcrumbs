@@ -55,7 +55,11 @@ fun CompassDialCanvas(
         }
     }
 
-    val targetNameText = state.activeTarget?.label ?: "NO TARGET"
+    val targetNameText = when {
+        state.reverseBacktrackActive && state.backtrackIndex != null ->
+            "BACKTRACK (${(state.backtrackIndex ?: 0) + 1}/${state.trailCount})"
+        else -> state.activeTarget?.label ?: "NO TARGET"
+    }
     val targetNameLayout = remember(targetNameText, palette.primaryInk) {
         textMeasurer.measure(
             text = "TARGET: $targetNameText",
@@ -158,25 +162,41 @@ fun CompassDialCanvas(
             cap = StrokeCap.Round,
         )
 
-        // Giant vector arrow pointing toward active target
-        val arrowDeg = state.relativeArrowDeg ?: 0f
-        rotate(degrees = arrowDeg, pivot = Offset(cx, cy)) {
-            val tipY = cy - innerR * 0.80f
-            val tailY = cy + innerR * 0.50f
+        // Giant target vector arrow (only when a target or backtrack point is active)
+        val arrowDeg = state.relativeArrowDeg
+        if (arrowDeg != null) {
+            rotate(degrees = arrowDeg, pivot = Offset(cx, cy)) {
+                val tipY = cy - innerR * 0.80f
+                val tailY = cy + innerR * 0.50f
+                drawLine(
+                    color = palette.primaryInk,
+                    start = Offset(cx, tailY),
+                    end = Offset(cx, tipY + 12.dp.toPx()),
+                    strokeWidth = 4.dp.toPx(),
+                    cap = StrokeCap.Round,
+                )
+                vectorPath.reset()
+                vectorPath.moveTo(cx, tipY)
+                vectorPath.lineTo(cx + 14.dp.toPx(), tipY + 24.dp.toPx())
+                vectorPath.lineTo(cx, tipY + 16.dp.toPx())
+                vectorPath.lineTo(cx - 14.dp.toPx(), tipY + 24.dp.toPx())
+                vectorPath.close()
+                drawPath(vectorPath, color = palette.primaryInk)
+            }
+        } else {
+            // Neutral center crosshairs when no target is selected
             drawLine(
-                color = palette.primaryInk,
-                start = Offset(cx, tailY),
-                end = Offset(cx, tipY + 12.dp.toPx()),
-                strokeWidth = 4.dp.toPx(),
-                cap = StrokeCap.Round,
+                color = palette.secondaryGrid,
+                start = Offset(cx - 14.dp.toPx(), cy),
+                end = Offset(cx + 14.dp.toPx(), cy),
+                strokeWidth = 1.4.dp.toPx(),
             )
-            vectorPath.reset()
-            vectorPath.moveTo(cx, tipY)
-            vectorPath.lineTo(cx + 14.dp.toPx(), tipY + 24.dp.toPx())
-            vectorPath.lineTo(cx, tipY + 16.dp.toPx())
-            vectorPath.lineTo(cx - 14.dp.toPx(), tipY + 24.dp.toPx())
-            vectorPath.close()
-            drawPath(vectorPath, color = palette.primaryInk)
+            drawLine(
+                color = palette.secondaryGrid,
+                start = Offset(cx, cy - 14.dp.toPx()),
+                end = Offset(cx, cy + 14.dp.toPx()),
+                strokeWidth = 1.4.dp.toPx(),
+            )
         }
 
         drawCircle(

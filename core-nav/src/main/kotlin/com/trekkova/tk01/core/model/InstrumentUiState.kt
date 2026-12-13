@@ -13,10 +13,14 @@ data class InstrumentUiState(
     val isRecording: Boolean = false,
     val smoothedHeadingDeg: Double = 0.0,
     val compassSource: CompassSource = CompassSource.MAGNETOMETER,
+    val compassNeedsCalibration: Boolean = false,
+    val isLocationProviderEnabled: Boolean = true,
     val currentFix: GeoFix? = null,
+    val isDegradedAccuracy: Boolean = false,
     val lastFixAgeSeconds: Long = 0L,
     val isFixStale: Boolean = false,
     val satellitesUsed: Int = 0,
+    val satellitesInView: Int = 0,
     val waypoints: List<Waypoint> = emptyList(),
     val activeTargetId: Long? = null,
     val targetDistanceMeters: Double? = null,
@@ -33,6 +37,7 @@ data class InstrumentUiState(
     val sparklineAltitudes: FloatArray = FloatArray(0),
     val sparklineCount: Int = 0,
     val reverseBacktrackActive: Boolean = false,
+    val backtrackIndex: Int? = null,
     val arrivalTriggered: Boolean = false,
 ) {
     val activeTarget: Waypoint?
@@ -49,10 +54,14 @@ data class InstrumentUiState(
             isRecording == other.isRecording &&
             smoothedHeadingDeg == other.smoothedHeadingDeg &&
             compassSource == other.compassSource &&
+            compassNeedsCalibration == other.compassNeedsCalibration &&
+            isLocationProviderEnabled == other.isLocationProviderEnabled &&
             currentFix == other.currentFix &&
+            isDegradedAccuracy == other.isDegradedAccuracy &&
             lastFixAgeSeconds == other.lastFixAgeSeconds &&
             isFixStale == other.isFixStale &&
             satellitesUsed == other.satellitesUsed &&
+            satellitesInView == other.satellitesInView &&
             waypoints == other.waypoints &&
             activeTargetId == other.activeTargetId &&
             targetDistanceMeters == other.targetDistanceMeters &&
@@ -69,6 +78,7 @@ data class InstrumentUiState(
             sparklineAltitudes.contentEquals(other.sparklineAltitudes) &&
             sparklineCount == other.sparklineCount &&
             reverseBacktrackActive == other.reverseBacktrackActive &&
+            backtrackIndex == other.backtrackIndex &&
             arrivalTriggered == other.arrivalTriggered
     }
 
@@ -81,10 +91,14 @@ data class InstrumentUiState(
         result = 31 * result + isRecording.hashCode()
         result = 31 * result + smoothedHeadingDeg.hashCode()
         result = 31 * result + compassSource.hashCode()
+        result = 31 * result + compassNeedsCalibration.hashCode()
+        result = 31 * result + isLocationProviderEnabled.hashCode()
         result = 31 * result + (currentFix?.hashCode() ?: 0)
+        result = 31 * result + isDegradedAccuracy.hashCode()
         result = 31 * result + lastFixAgeSeconds.hashCode()
         result = 31 * result + isFixStale.hashCode()
         result = 31 * result + satellitesUsed
+        result = 31 * result + satellitesInView
         result = 31 * result + waypoints.hashCode()
         result = 31 * result + (activeTargetId?.hashCode() ?: 0)
         result = 31 * result + (targetDistanceMeters?.hashCode() ?: 0)
@@ -101,6 +115,7 @@ data class InstrumentUiState(
         result = 31 * result + sparklineAltitudes.contentHashCode()
         result = 31 * result + sparklineCount
         result = 31 * result + reverseBacktrackActive.hashCode()
+        result = 31 * result + (backtrackIndex?.hashCode() ?: 0)
         result = 31 * result + arrivalTriggered.hashCode()
         return result
     }

@@ -30,7 +30,10 @@ sealed interface InstrumentAction {
 
     data class ToggleRecording(val recording: Boolean? = null) : InstrumentAction
 
-    data class GnssFixReceived(val fix: GeoFix) : InstrumentAction
+    data class GnssFixReceived(
+        val fix: GeoFix,
+        val nowEpochMs: Long = fix.timestampEpochMs,
+    ) : InstrumentAction
 
     data class HeadingSampleReceived(
         val rawHeadingDeg: Double,
@@ -39,7 +42,17 @@ sealed interface InstrumentAction {
 
     data class TickClock(val nowEpochMs: Long) : InstrumentAction
 
-    data class SatellitesChanged(val satellitesUsed: Int) : InstrumentAction
+    data class SatellitesChanged(
+        val satellitesUsed: Int,
+        val satellitesInView: Int = satellitesUsed,
+    ) : InstrumentAction
+
+    data class CompassHardwareChanged(
+        val source: CompassSource,
+        val needsCalibration: Boolean = false,
+    ) : InstrumentAction
+
+    data class LocationProviderStateChanged(val enabled: Boolean) : InstrumentAction
 
     data class RestorePersistedState(
         val waypoints: List<Waypoint>,

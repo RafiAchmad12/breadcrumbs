@@ -120,5 +120,59 @@ class InstrumentReducerTest {
         val slow = reducer.dispatch(InstrumentAction.HeadingSampleReceived(145.0, CompassSource.GPS_COG)).state
         assertEquals(0.0, slow.smoothedHeadingDeg, 1e-6)
         assertEquals(CompassSource.GPS_COG, slow.compassSource)
+
+        // Fast fix without valid bearing flag must also be ignored
+        reducer.dispatch(
+            InstrumentAction.GnssFixReceived(
+                GeoFix(-6.2000, 106.8166, 20.0, 4.0f, 2.5f, 0f, 2_000L, hasBearing = false),
+            ),
+        )
+        val noBearing = reducer.dispatch(InstrumentAction.HeadingSampleReceived(145.0, CompassSource.GPS_COG)).state
+        assertEquals(0.0, noBearing.smoothedHeadingDeg, 1e-6)
+    }
+
+    @Test
+    fun `degraded accuracy fix shows coarse location and uncertainty without polluting trail`() {
+        val reducer = InstrumentReducer()
+        reducer.dispatch(InstrumentAction.ToggleRecording(true))
+
+        val weak = reducer.dispatch(
+            InstrumentAction.GnssFixReceived(
+                GeoFix(-0.044576, 109.325190, 26.6, 49.4f, 0f, 0f, 10_000L, satellitesUsed = 0, satellitesInView = 8),
+            ),
+        ).state
+
+        assertNotNull(weak.currentFix)
+        assertTrue(weak.isDegradedAccuracy)
+        assertEquals(0, weak.trailCount)
+        assertEquals(8, weak.satellitesInView)
+
+        // Survival waypoint marking still succeeds even under weak canopy signal
+        val marked = reducer.dispatch(InstrumentAction.MarkWaypointTap(10_500L)).state
+        assertEquals(1, marked.waypoints.size)
+    }
+
+    @Test
+    fun `hike reverse backtrack walks backward along trail and resets cleanly on new session`() {
+        val reducer = InstrumentReducer()
+        reducer.dispatch(InstrumentAction.CycleActivityProfile) // FISH -> HIKE
+        reducer.dispatch(InstrumentAction.ToggleRecording(true))
+
+        reducer.dispatch(InstrumentAction.GnssFixReceived(GeoFix(-6.2000, 106.8166, 10.0, 3.0f, 1.2f, 0f, 1_000L)))
+        reducer.dispatch(InstrumentAction.GnssFixReceived(GeoFix(-6.1999, 106.8166, 10.0, 3.0f, 1.2f, 0f, 3_000L)))
+        reducer.dispatch(InstrumentAction.GnssFixReceived(GeoFix(-6.1998, 106.8166, 10.0, 3.0f, 1.2f, 0f, 5_000L)))
+        assertEquals(3, reducer.state.trailCount)
+
+        val backtrack = reducer.dispatch(InstrumentAction.CycleActiveTarget(forward = true)).state
+        assertTrue(backtrack.reverseBacktrackActive)
+        // Within 8m of breadcrumb[2], so backtrack advances back toward index 1 (~11m away)
+        assertEquals(1, backtrack.backtrackIndex)
+
+        // Stopping & starting new track clears old trail while preserving waypoints
+        reducer.dispatch(InstrumentAction.MarkWaypointTap(5_500L))
+        reducer.dispatch(InstrumentAction.ToggleRecording(false))
+        val restarted = reducer.dispatch(InstrumentAction.ToggleRecording(true)).state
+        assertEquals(0, restarted.trailCount)
+        assertEquals(1, restarted.waypoints.size)
     }
 }

@@ -27,10 +27,12 @@ import org.junit.Test
 class PlatformAdaptersTest {
     @Test
     fun orientationFallbackActivatesGpsCogOnlyWithoutMagnetometerAndAbove1Mps() {
-        val fastFix = GeoFix(0.0, 0.0, 10.0, 4.0f, speedMps = 1.6f, bearingDeg = 142f, timestampEpochMs = 1000L)
-        val slowFix = GeoFix(0.0, 0.0, 10.0, 4.0f, speedMps = 0.6f, bearingDeg = 142f, timestampEpochMs = 2000L)
+        val fastFix = GeoFix(0.0, 0.0, 10.0, 4.0f, speedMps = 1.6f, bearingDeg = 142f, timestampEpochMs = 1000L, hasBearing = true)
+        val noBearingFix = GeoFix(0.0, 0.0, 10.0, 4.0f, speedMps = 2.0f, bearingDeg = 0f, timestampEpochMs = 1500L, hasBearing = false)
+        val slowFix = GeoFix(0.0, 0.0, 10.0, 4.0f, speedMps = 0.6f, bearingDeg = 142f, timestampEpochMs = 2000L, hasBearing = true)
 
         assertNull(OrientationSensorAdapter.resolveFallbackHeading(hasMagnetometer = true, fix = fastFix))
+        assertNull(OrientationSensorAdapter.resolveFallbackHeading(hasMagnetometer = false, fix = noBearingFix))
         assertNull(OrientationSensorAdapter.resolveFallbackHeading(hasMagnetometer = false, fix = slowFix))
 
         val cog = OrientationSensorAdapter.resolveFallbackHeading(hasMagnetometer = false, fix = fastFix)

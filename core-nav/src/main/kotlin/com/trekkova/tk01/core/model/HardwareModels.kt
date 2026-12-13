@@ -10,6 +10,8 @@ data class GeoFix(
     val bearingDeg: Float,
     val timestampEpochMs: Long,
     val satellitesUsed: Int = 0,
+    val satellitesInView: Int = 0,
+    val hasBearing: Boolean = true,
     val hasBarometerAltitude: Boolean = false,
 )
 

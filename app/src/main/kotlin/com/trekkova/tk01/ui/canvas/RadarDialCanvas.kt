@@ -281,8 +281,8 @@ fun RadarDialCanvas(
         occupiedCount = 1
 
         if (fix != null) {
-            // 4. Stale GNSS uncertainty circle (Spec Section 2.4)
-            if (state.isFixStale) {
+            // 4. Stale or degraded-accuracy GNSS uncertainty circle (Spec Section 2.4)
+            if (state.isFixStale || state.isDegradedAccuracy) {
                 val uncertaintyPx = (fix.accuracyMeters * (radarRadiusPx / state.rangeScale.meters.toFloat()))
                     .coerceIn(12.dp.toPx(), radarRadiusPx * 0.95f)
                 drawCircle(
@@ -418,13 +418,30 @@ fun RadarDialCanvas(
                 }
             }
 
-            // 6. Active target waypoint flag & bold directional vector arrow
-            val targetIndex = state.waypoints.indexOfFirst { it.id == state.activeTargetId }
-            if (targetIndex >= 0) {
-                val target = state.waypoints[targetIndex]
+            // 6. Active target waypoint (or HIKE reverse backtrack breadcrumb) flag & vector arrow
+            val isBacktrack = state.reverseBacktrackActive &&
+                state.backtrackIndex != null &&
+                state.trailCount > 0
+            val targetIndex = if (isBacktrack) -1 else state.waypoints.indexOfFirst { it.id == state.activeTargetId }
+            val hasTarget = isBacktrack || targetIndex >= 0
+            if (hasTarget) {
+                val targetLat: Double
+                val targetLon: Double
+                val wpLayout: androidx.compose.ui.text.TextLayoutResult?
+                if (isBacktrack) {
+                    val bIdx = (state.backtrackIndex ?: 0).coerceIn(0, state.trailCount - 1)
+                    targetLat = state.trailLatitudes[bIdx]
+                    targetLon = state.trailLongitudes[bIdx]
+                    wpLayout = null
+                } else {
+                    val target = state.waypoints[targetIndex]
+                    targetLat = target.latitude
+                    targetLon = target.longitude
+                    wpLayout = waypointLayouts[targetIndex]
+                }
                 NavigationMath.projectToCanvasInto(
-                    latPointDeg = target.latitude,
-                    lonPointDeg = target.longitude,
+                    latPointDeg = targetLat,
+                    lonPointDeg = targetLon,
                     latUserDeg = fix.latitude,
                     lonUserDeg = fix.longitude,
                     rangeScaleMeters = state.rangeScale.meters,
@@ -465,30 +482,31 @@ fun RadarDialCanvas(
                 arrowPath.close()
                 drawPath(arrowPath, color = palette.primaryInk)
 
-                val wpLayout = waypointLayouts[targetIndex]
-                val tlw = wpLayout.size.width.toFloat()
-                val tlh = wpLayout.size.height.toFloat()
-                val targetLabelX = (pinX - tlw * 0.5f).coerceIn(8f, size.width - tlw - 8f)
-                val targetLabelYBelow = (pinY + 8.dp.toPx()).coerceAtMost(size.height - tlh - 4f)
-                val targetLabelYAbove = (poleTopY - tlh - 4.dp.toPx()).coerceAtLeast(4f)
-                val finalTargetY = if (
-                    overlapsOccupied(
-                        occupiedLabelRects,
-                        occupiedCount,
-                        targetLabelX,
-                        targetLabelYBelow,
-                        targetLabelX + tlw,
-                        targetLabelYBelow + tlh,
+                if (wpLayout != null) {
+                    val tlw = wpLayout.size.width.toFloat()
+                    val tlh = wpLayout.size.height.toFloat()
+                    val targetLabelX = (pinX - tlw * 0.5f).coerceIn(8f, size.width - tlw - 8f)
+                    val targetLabelYBelow = (pinY + 8.dp.toPx()).coerceAtMost(size.height - tlh - 4f)
+                    val targetLabelYAbove = (poleTopY - tlh - 4.dp.toPx()).coerceAtLeast(4f)
+                    val finalTargetY = if (
+                        overlapsOccupied(
+                            occupiedLabelRects,
+                            occupiedCount,
+                            targetLabelX,
+                            targetLabelYBelow,
+                            targetLabelX + tlw,
+                            targetLabelYBelow + tlh,
+                        )
+                    ) {
+                        targetLabelYAbove
+                    } else {
+                        targetLabelYBelow
+                    }
+                    drawText(
+                        textLayoutResult = wpLayout,
+                        topLeft = Offset(targetLabelX, finalTargetY),
                     )
-                ) {
-                    targetLabelYAbove
-                } else {
-                    targetLabelYBelow
                 }
-                drawText(
-                    textLayoutResult = wpLayout,
-                    topLeft = Offset(targetLabelX, finalTargetY),
-                )
 
                 // Vector arrow from YOU toward active target
                 val arrowStart = 12.dp.toPx()

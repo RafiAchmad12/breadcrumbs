@@ -1,6 +1,7 @@
 package com.trekkova.tk01.platform.location
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -11,23 +12,29 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import com.trekkova.tk01.platform.TrekkovaNavigationEngine
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * Pocket-safe location foreground service (`foregroundServiceType="location"`) keeping GNSS
- * breadcrumb recording active while screen is off without requesting ACCESS_BACKGROUND_LOCATION.
+ * breadcrumb recording and wake lock active while screen is off without ACCESS_BACKGROUND_LOCATION.
  */
 class TrackingForegroundService : Service() {
+    private var wakeLock: PowerManager.WakeLock? = null
+
     override fun onBind(intent: Intent?): IBinder? = null
 
+    @SuppressLint("WakelockTimeout")
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
+                releaseWakeLock()
                 _isRunning.value = false
                 ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
                 stopSelf()
@@ -49,6 +56,8 @@ class TrackingForegroundService : Service() {
                     0
                 }
                 ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, fgType)
+                acquireWakeLock()
+                TrekkovaNavigationEngine.getInstance(this).ensureHardwareStreamsStarted()
                 _isRunning.value = true
                 return START_STICKY
             }
@@ -58,8 +67,27 @@ class TrackingForegroundService : Service() {
     }
 
     override fun onDestroy() {
+        releaseWakeLock()
         _isRunning.value = false
         super.onDestroy()
+    }
+
+    @SuppressLint("WakelockTimeout")
+    private fun acquireWakeLock() {
+        if (wakeLock?.isHeld == true) return
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "TREKKOVA:TK01Tracking").apply {
+            setReferenceCounted(false)
+            // 12-hour safety cap prevents permanent battery drain if OS kills UI unexpectedly
+            acquire(12 * 60 * 60 * 1000L)
+        }
+    }
+
+    private fun releaseWakeLock() {
+        runCatching {
+            if (wakeLock?.isHeld == true) wakeLock?.release()
+        }
+        wakeLock = null
     }
 
     private fun ensureNotificationChannel() {

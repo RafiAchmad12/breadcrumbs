@@ -32,7 +32,8 @@ class InstrumentReducer(
     private var nextWaypointId: Long = 1L
     private var wasRidingFast: Boolean = false
     private var autoDroppedBikeAnchor: Boolean = false
-    private var arrivalAnnouncedForTargetId: Long? = null
+    private var arrivalAnnouncedForTargetKey: Long? = null
+    private var sessionEndedPreviously: Boolean = false
 
     var state: InstrumentUiState = initialState
         private set
@@ -64,14 +65,15 @@ class InstrumentReducer(
             InstrumentAction.CycleActivityProfile -> {
                 val nextProfile = state.profile.next()
                 wasRidingFast = false
-                state.copy(
-                    profile = nextProfile,
-                    activeStampType = nextProfile.stampCycle.first(),
-                    reverseBacktrackActive = if (nextProfile == ActivityProfile.HIKE) {
-                        state.reverseBacktrackActive
-                    } else {
-                        false
-                    },
+                val keepBacktrack = nextProfile == ActivityProfile.HIKE && state.reverseBacktrackActive
+                recomputeTargetMetrics(
+                    base = state.copy(
+                        profile = nextProfile,
+                        activeStampType = nextProfile.stampCycle.first(),
+                        reverseBacktrackActive = keepBacktrack,
+                        backtrackIndex = if (keepBacktrack) state.backtrackIndex else null,
+                    ),
+                    events = events,
                 )
             }
 
@@ -101,6 +103,7 @@ class InstrumentReducer(
                         base = state.copy(
                             waypoints = updatedWaypoints,
                             activeTargetId = updatedTargetId,
+                            reverseBacktrackActive = if (state.activeTargetId == null) false else state.reverseBacktrackActive,
                         ),
                         events = events,
                     )
@@ -108,27 +111,20 @@ class InstrumentReducer(
             }
 
             is InstrumentAction.CycleActiveTarget -> {
-                val wps = state.waypoints
-                if (wps.isEmpty()) {
-                    state
-                } else {
-                    val currentIdx = wps.indexOfFirst { it.id == state.activeTargetId }
-                    val nextIdx = when {
-                        currentIdx < 0 -> 0
-                        action.forward -> (currentIdx + 1) % wps.size
-                        else -> (currentIdx - 1 + wps.size) % wps.size
-                    }
-                    arrivalAnnouncedForTargetId = null
-                    recomputeTargetMetrics(
-                        base = state.copy(activeTargetId = wps[nextIdx].id),
-                        events = events,
-                    )
-                }
+                cycleActiveTarget(action.forward, events)
             }
 
             InstrumentAction.ToggleBacktrackMode -> {
                 if (state.profile == ActivityProfile.HIKE && trailCount > 0) {
-                    state.copy(reverseBacktrackActive = !state.reverseBacktrackActive)
+                    val enable = !state.reverseBacktrackActive
+                    arrivalAnnouncedForTargetKey = null
+                    recomputeTargetMetrics(
+                        base = state.copy(
+                            reverseBacktrackActive = enable,
+                            backtrackIndex = if (enable) (trailCount - 1) else null,
+                        ),
+                        events = events,
+                    )
                 } else {
                     state
                 }
@@ -139,10 +135,33 @@ class InstrumentReducer(
                 if (nextRec != state.isRecording) {
                     events += InstrumentEvent.RecordingStateChanged(nextRec)
                 }
-                if (!nextRec) {
+                if (nextRec && sessionEndedPreviously) {
+                    sessionEndedPreviously = false
+                    trailCount = 0
+                    lastBreadcrumb = null
+                    elevationTracker.reset()
                     wasRidingFast = false
+                    autoDroppedBikeAnchor = false
+                    state.copy(
+                        isRecording = true,
+                        totalDistanceMeters = 0f,
+                        totalAscentMeters = 0f,
+                        totalDescentMeters = 0f,
+                        trailLatitudes = DoubleArray(0),
+                        trailLongitudes = DoubleArray(0),
+                        trailCount = 0,
+                        sparklineAltitudes = FloatArray(0),
+                        sparklineCount = 0,
+                        reverseBacktrackActive = false,
+                        backtrackIndex = null,
+                    )
+                } else {
+                    if (!nextRec) {
+                        wasRidingFast = false
+                        sessionEndedPreviously = trailCount > 0
+                    }
+                    state.copy(isRecording = nextRec)
                 }
-                state.copy(isRecording = nextRec)
             }
 
             is InstrumentAction.GnssFixReceived -> {
@@ -150,9 +169,9 @@ class InstrumentReducer(
             }
 
             is InstrumentAction.HeadingSampleReceived -> {
-                val speed = state.currentFix?.speedMps ?: 0f
+                val fix = state.currentFix
                 if (action.source == CompassSource.GPS_COG &&
-                    speed < ActivityProfile.GPS_COG_MIN_SPEED_MPS
+                    (fix == null || !fix.hasBearing || fix.speedMps < ActivityProfile.GPS_COG_MIN_SPEED_MPS)
                 ) {
                     state.copy(compassSource = action.source)
                 } else {
@@ -181,7 +200,21 @@ class InstrumentReducer(
             }
 
             is InstrumentAction.SatellitesChanged -> {
-                state.copy(satellitesUsed = action.satellitesUsed)
+                state.copy(
+                    satellitesUsed = action.satellitesUsed,
+                    satellitesInView = action.satellitesInView,
+                )
+            }
+
+            is InstrumentAction.CompassHardwareChanged -> {
+                state.copy(
+                    compassSource = action.source,
+                    compassNeedsCalibration = action.needsCalibration,
+                )
+            }
+
+            is InstrumentAction.LocationProviderStateChanged -> {
+                state.copy(isLocationProviderEnabled = action.enabled)
             }
 
             is InstrumentAction.RestorePersistedState -> {
@@ -192,13 +225,78 @@ class InstrumentReducer(
         return ReductionResult(state = state, events = events)
     }
 
+    private fun cycleActiveTarget(
+        forward: Boolean,
+        events: MutableList<InstrumentEvent>,
+    ): InstrumentUiState {
+        val wps = state.waypoints
+        val canBacktrack = state.profile == ActivityProfile.HIKE && trailCount > 0
+        if (wps.isEmpty() && !canBacktrack) return state
+
+        arrivalAnnouncedForTargetKey = null
+        // Virtual slots: [wps[0]..wps[n-1]] (+ optional BACKTRACK slot at index n when HIKE has trail)
+        val totalSlots = wps.size + if (canBacktrack) 1 else 0
+        val currentSlot = when {
+            state.reverseBacktrackActive && canBacktrack -> wps.size
+            else -> wps.indexOfFirst { it.id == state.activeTargetId }.takeIf { it >= 0 } ?: -1
+        }
+        val nextSlot = when {
+            currentSlot < 0 -> 0
+            forward -> (currentSlot + 1) % totalSlots
+            else -> (currentSlot - 1 + totalSlots) % totalSlots
+        }
+
+        return if (canBacktrack && nextSlot == wps.size) {
+            recomputeTargetMetrics(
+                base = state.copy(
+                    reverseBacktrackActive = true,
+                    backtrackIndex = trailCount - 1,
+                ),
+                events = events,
+            )
+        } else {
+            recomputeTargetMetrics(
+                base = state.copy(
+                    activeTargetId = wps[nextSlot].id,
+                    reverseBacktrackActive = false,
+                    backtrackIndex = null,
+                ),
+                events = events,
+            )
+        }
+    }
+
     private fun handleGnssFix(
         action: InstrumentAction.GnssFixReceived,
         events: MutableList<InstrumentEvent>,
     ): InstrumentUiState {
         val fix = action.fix
-        if (!AccuracyGate.accepts(fix, state.profile)) {
-            return state.copy(satellitesUsed = fix.satellitesUsed)
+        val ageMs = (action.nowEpochMs - fix.timestampEpochMs).coerceAtLeast(0L)
+        val fixIsStale = ageMs > ActivityProfile.STALE_FIX_THRESHOLD_MS
+        val isAccurate = AccuracyGate.accepts(fix, state.profile)
+
+        if (!isAccurate) {
+            // Never log degraded multipath fixes to breadcrumb trail, yet never blind the user
+            // when no fresh accurate fix is available (e.g., dense canopy or cold indoor start).
+            val shouldUpdateCoarseFix = state.currentFix == null ||
+                state.isFixStale ||
+                state.isDegradedAccuracy
+            if (!shouldUpdateCoarseFix) {
+                return state.copy(
+                    satellitesUsed = fix.satellitesUsed,
+                    satellitesInView = fix.satellitesInView,
+                )
+            }
+            val degradedBase = state.copy(
+                currentFix = fix,
+                isDegradedAccuracy = true,
+                lastFixAgeSeconds = ageMs / 1000L,
+                isFixStale = fixIsStale,
+                satellitesUsed = fix.satellitesUsed,
+                satellitesInView = fix.satellitesInView,
+                currentElevationMeters = elevationTracker.currentAltitudeMeters ?: fix.altitudeMeters,
+            )
+            return recomputeTargetMetrics(degradedBase, events)
         }
 
         elevationTracker.update(fix.altitudeMeters, fix.hasBarometerAltitude)
@@ -208,6 +306,7 @@ class InstrumentReducer(
         var totalDistance = state.totalDistanceMeters
         var trailUpdated = false
         if (state.isRecording &&
+            !fixIsStale &&
             StationaryFilter.shouldAppendBreadcrumb(fix, lastBreadcrumb, state.profile)
         ) {
             val prev = lastBreadcrumb
@@ -239,7 +338,7 @@ class InstrumentReducer(
 
         var updatedWaypoints = state.waypoints
         var updatedTargetId = state.activeTargetId
-        if (state.profile == ActivityProfile.RIDE) {
+        if (state.profile == ActivityProfile.RIDE && !fixIsStale) {
             if (fix.speedMps > ActivityProfile.RIDE_AUTO_ANCHOR_FAST_MPS) {
                 wasRidingFast = true
                 autoDroppedBikeAnchor = false
@@ -266,9 +365,11 @@ class InstrumentReducer(
 
         val nextBase = state.copy(
             currentFix = fix,
-            lastFixAgeSeconds = 0L,
-            isFixStale = false,
+            isDegradedAccuracy = false,
+            lastFixAgeSeconds = ageMs / 1000L,
+            isFixStale = fixIsStale,
             satellitesUsed = fix.satellitesUsed,
+            satellitesInView = fix.satellitesInView,
             waypoints = updatedWaypoints,
             activeTargetId = updatedTargetId,
             totalDistanceMeters = totalDistance,
@@ -290,6 +391,60 @@ class InstrumentReducer(
         events: MutableList<InstrumentEvent>,
     ): InstrumentUiState {
         val fix = base.currentFix ?: return base
+
+        if (base.reverseBacktrackActive && base.profile == ActivityProfile.HIKE && trailCount > 0) {
+            var idx = (base.backtrackIndex ?: (trailCount - 1)).coerceIn(0, trailCount - 1)
+            var distance = NavigationMath.distanceMeters(
+                fix.latitude,
+                fix.longitude,
+                trailLatBuffer[idx],
+                trailLonBuffer[idx],
+            )
+            while (idx > 0 && distance <= BACKTRACK_WAYPOINT_ADVANCE_METERS) {
+                idx--
+                distance = NavigationMath.distanceMeters(
+                    fix.latitude,
+                    fix.longitude,
+                    trailLatBuffer[idx],
+                    trailLonBuffer[idx],
+                )
+            }
+            val bearing = NavigationMath.forwardBearingDeg(
+                fix.latitude,
+                fix.longitude,
+                trailLatBuffer[idx],
+                trailLonBuffer[idx],
+            )
+            val relArrow = NavigationMath.relativeArrowDeg(bearing, base.smoothedHeadingDeg)
+            val etaSeconds = if (fix.speedMps >= ActivityProfile.IDLE_SPEED_THRESHOLD_MPS) {
+                (distance / fix.speedMps).toLong().coerceAtLeast(1L)
+            } else {
+                null
+            }
+            val arrivedAtTrailhead = idx == 0 && distance <= ActivityProfile.ARRIVAL_RADIUS_METERS
+            if (arrivedAtTrailhead && arrivalAnnouncedForTargetKey != BACKTRACK_ARRIVAL_KEY) {
+                arrivalAnnouncedForTargetKey = BACKTRACK_ARRIVAL_KEY
+                val trailheadWp = Waypoint(
+                    id = BACKTRACK_ARRIVAL_KEY,
+                    label = "TRAILHEAD",
+                    stampType = StampType.PIN,
+                    latitude = trailLatBuffer[0],
+                    longitude = trailLonBuffer[0],
+                    altitudeMeters = fix.altitudeMeters,
+                    createdAtEpochMs = fix.timestampEpochMs,
+                )
+                events += InstrumentEvent.ArrivalReached(target = trailheadWp, distanceMeters = distance)
+            }
+            return base.copy(
+                backtrackIndex = idx,
+                targetDistanceMeters = distance,
+                targetBearingDeg = bearing,
+                relativeArrowDeg = relArrow,
+                etaSeconds = etaSeconds,
+                arrivalTriggered = arrivedAtTrailhead,
+            )
+        }
+
         val target = base.activeTarget ?: return base.copy(
             targetDistanceMeters = null,
             targetBearingDeg = null,
@@ -317,11 +472,11 @@ class InstrumentReducer(
             null
         }
         val arrived = distance <= ActivityProfile.ARRIVAL_RADIUS_METERS
-        if (arrived && arrivalAnnouncedForTargetId != target.id) {
-            arrivalAnnouncedForTargetId = target.id
+        if (arrived && arrivalAnnouncedForTargetKey != target.id) {
+            arrivalAnnouncedForTargetKey = target.id
             events += InstrumentEvent.ArrivalReached(target = target, distanceMeters = distance)
-        } else if (!arrived && arrivalAnnouncedForTargetId == target.id) {
-            arrivalAnnouncedForTargetId = null
+        } else if (!arrived && arrivalAnnouncedForTargetKey == target.id) {
+            arrivalAnnouncedForTargetKey = null
         }
 
         return base.copy(
@@ -407,5 +562,7 @@ class InstrumentReducer(
 
     companion object {
         const val DEFAULT_TRAIL_CAPACITY: Int = 2048
+        private const val BACKTRACK_WAYPOINT_ADVANCE_METERS: Double = 8.0
+        private const val BACKTRACK_ARRIVAL_KEY: Long = -999L
     }
 }

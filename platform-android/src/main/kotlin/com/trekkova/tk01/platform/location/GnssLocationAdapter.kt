@@ -2,7 +2,10 @@ package com.trekkova.tk01.platform.location
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.location.GnssStatus
 import android.location.Location
@@ -22,51 +25,77 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+data class SatelliteStats(
+    val usedInFix: Int = 0,
+    val inView: Int = 0,
+)
+
 /**
- * Direct Android [LocationManager.GPS_PROVIDER] adapter with [GnssStatus.Callback] satellite count
- * and adaptive profile-based polling. Zero Play Services / zero network providers.
+ * Direct Android [LocationManager.GPS_PROVIDER] adapter with [GnssStatus.Callback] satellite counts,
+ * last-known cold-start seeding, provider state monitoring, and adaptive acquisition polling.
+ * Zero Play Services / zero network providers.
  */
 class GnssLocationAdapter(
     private val context: Context,
     private val barometerAltitudeProvider: () -> Double? = { null },
 ) {
-    private val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+    private val appContext = context.applicationContext
+    private val locationManager = appContext.getSystemService(Context.LOCATION_SERVICE) as LocationManager
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    private val _fixes = MutableSharedFlow<GeoFix>(replay = 1, extraBufferCapacity = 16)
+    private val _fixes = MutableSharedFlow<GeoFix>(replay = 1, extraBufferCapacity = 32)
     val fixes: SharedFlow<GeoFix> = _fixes.asSharedFlow()
 
-    private val _satellitesUsed = MutableStateFlow(0)
-    val satellitesUsed: StateFlow<Int> = _satellitesUsed.asStateFlow()
+    private val _satelliteStats = MutableStateFlow(SatelliteStats())
+    val satelliteStats: StateFlow<SatelliteStats> = _satelliteStats.asStateFlow()
+
+    private val _isGpsEnabled = MutableStateFlow(checkGpsEnabled())
+    val isGpsEnabled: StateFlow<Boolean> = _isGpsEnabled.asStateFlow()
 
     private var isStarted = false
+    private var activeProfile = ActivityProfile.FISH
     private var currentPollMs = ActivityProfile.FISH.movingPollMs
+    private var receiverRegistered = false
+    private var lastKnownSeeded = false
 
     private val gnssCallback = object : GnssStatus.Callback() {
         override fun onSatelliteStatusChanged(status: GnssStatus) {
+            val total = status.satelliteCount
             var used = 0
-            for (i in 0 until status.satelliteCount) {
+            for (i in 0 until total) {
                 if (status.usedInFix(i)) used++
             }
-            _satellitesUsed.value = used
+            _satelliteStats.value = SatelliteStats(usedInFix = used, inView = total)
+        }
+    }
+
+    private val providerReceiver = object : BroadcastReceiver() {
+        override fun onReceive(ctx: Context?, intent: Intent?) {
+            val enabled = checkGpsEnabled()
+            _isGpsEnabled.value = enabled
+            if (enabled && isStarted && hasLocationPermission()) {
+                requestUpdates(currentPollMs)
+            }
         }
     }
 
     private val locationListener = object : LocationListener {
         override fun onLocationChanged(location: Location) {
-            val baroAlt = barometerAltitudeProvider()
-            val fix = GeoFix(
-                latitude = location.latitude,
-                longitude = location.longitude,
-                altitudeMeters = baroAlt ?: location.altitude,
-                accuracyMeters = if (location.hasAccuracy()) location.accuracy else 999f,
-                speedMps = if (location.hasSpeed()) location.speed else 0f,
-                bearingDeg = if (location.hasBearing()) location.bearing else 0f,
-                timestampEpochMs = location.time.takeIf { it > 0L } ?: System.currentTimeMillis(),
-                satellitesUsed = _satellitesUsed.value,
-                hasBarometerAltitude = baroAlt != null,
-            )
-            _fixes.tryEmit(fix)
+            _isGpsEnabled.value = true
+            _fixes.tryEmit(location.toGeoFix())
+        }
+
+        override fun onProviderEnabled(provider: String) {
+            if (provider == LocationManager.GPS_PROVIDER) {
+                _isGpsEnabled.value = true
+                if (isStarted && hasLocationPermission()) requestUpdates(currentPollMs)
+            }
+        }
+
+        override fun onProviderDisabled(provider: String) {
+            if (provider == LocationManager.GPS_PROVIDER) {
+                _isGpsEnabled.value = checkGpsEnabled()
+            }
         }
 
         @Deprecated("Deprecated in API 29")
@@ -74,29 +103,44 @@ class GnssLocationAdapter(
     }
 
     fun hasLocationPermission(): Boolean {
-        val fine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION)
-        val coarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION)
+        val fine = ContextCompat.checkSelfPermission(appContext, Manifest.permission.ACCESS_FINE_LOCATION)
+        val coarse = ContextCompat.checkSelfPermission(appContext, Manifest.permission.ACCESS_COARSE_LOCATION)
         return fine == PackageManager.PERMISSION_GRANTED || coarse == PackageManager.PERMISSION_GRANTED
     }
 
     @SuppressLint("MissingPermission")
     fun start(profile: ActivityProfile) {
+        activeProfile = profile
+        _isGpsEnabled.value = checkGpsEnabled()
+        registerProviderReceiver()
         if (!hasLocationPermission()) return
-        currentPollMs = profile.movingPollMs
+
+        if (!lastKnownSeeded) {
+            lastKnownSeeded = true
+            runCatching { locationManager.getLastKnownLocation(LocationManager.GPS_PROVIDER) }
+                .getOrNull()
+                ?.let { _fixes.tryEmit(it.toGeoFix()) }
+        }
+
+        // Stay on fast cold acquisition interval until an accurate fix is locked
+        val initialPoll = minOf(profile.movingPollMs, FAST_ACQUISITION_POLL_MS)
+        currentPollMs = initialPoll
         if (!isStarted) {
             registerGnssStatus()
             isStarted = true
         }
-        requestUpdates(currentPollMs)
+        requestUpdates(initialPoll)
     }
 
     @SuppressLint("MissingPermission")
-    fun updatePollingProfile(profile: ActivityProfile, currentSpeedMps: Float) {
+    fun updatePollingProfile(profile: ActivityProfile, fix: GeoFix) {
+        activeProfile = profile
         if (!isStarted || !hasLocationPermission()) return
-        val desiredPoll = if (currentSpeedMps < ActivityProfile.IDLE_SPEED_THRESHOLD_MPS) {
-            profile.idlePollMs
-        } else {
-            profile.movingPollMs
+        val isAccurate = fix.accuracyMeters > 0f && fix.accuracyMeters <= profile.maxAccuracyMeters
+        val desiredPoll = when {
+            !isAccurate -> minOf(profile.movingPollMs, FAST_ACQUISITION_POLL_MS)
+            fix.speedMps < ActivityProfile.IDLE_SPEED_THRESHOLD_MPS -> profile.idlePollMs
+            else -> profile.movingPollMs
         }
         if (desiredPoll != currentPollMs) {
             currentPollMs = desiredPoll
@@ -105,16 +149,42 @@ class GnssLocationAdapter(
     }
 
     fun stop() {
-        if (!isStarted) return
-        locationManager.removeUpdates(locationListener)
-        locationManager.unregisterGnssStatusCallback(gnssCallback)
-        isStarted = false
+        if (isStarted) {
+            runCatching { locationManager.removeUpdates(locationListener) }
+            runCatching { locationManager.unregisterGnssStatusCallback(gnssCallback) }
+            isStarted = false
+        }
+        if (receiverRegistered) {
+            runCatching { appContext.unregisterReceiver(providerReceiver) }
+            receiverRegistered = false
+        }
+    }
+
+    private fun checkGpsEnabled(): Boolean {
+        return runCatching { locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER) }
+            .getOrDefault(false)
+    }
+
+    private fun registerProviderReceiver() {
+        if (receiverRegistered) return
+        val filter = IntentFilter(LocationManager.PROVIDERS_CHANGED_ACTION).apply {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                addAction(LocationManager.MODE_CHANGED_ACTION)
+            }
+        }
+        ContextCompat.registerReceiver(
+            appContext,
+            providerReceiver,
+            filter,
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+        receiverRegistered = true
     }
 
     @SuppressLint("MissingPermission")
     private fun registerGnssStatus() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            locationManager.registerGnssStatusCallback(ContextCompat.getMainExecutor(context), gnssCallback)
+            locationManager.registerGnssStatusCallback(ContextCompat.getMainExecutor(appContext), gnssCallback)
         } else {
             @Suppress("DEPRECATION")
             locationManager.registerGnssStatusCallback(gnssCallback, mainHandler)
@@ -123,8 +193,8 @@ class GnssLocationAdapter(
 
     @SuppressLint("MissingPermission")
     private fun requestUpdates(intervalMs: Long) {
-        if (!locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) return
-        locationManager.removeUpdates(locationListener)
+        if (!checkGpsEnabled()) return
+        runCatching { locationManager.removeUpdates(locationListener) }
         locationManager.requestLocationUpdates(
             LocationManager.GPS_PROVIDER,
             intervalMs,
@@ -132,5 +202,27 @@ class GnssLocationAdapter(
             locationListener,
             Looper.getMainLooper(),
         )
+    }
+
+    private fun Location.toGeoFix(): GeoFix {
+        val baroAlt = barometerAltitudeProvider()
+        val stats = _satelliteStats.value
+        return GeoFix(
+            latitude = latitude,
+            longitude = longitude,
+            altitudeMeters = baroAlt ?: altitude,
+            accuracyMeters = if (hasAccuracy()) accuracy else 999f,
+            speedMps = if (hasSpeed()) speed else 0f,
+            bearingDeg = if (hasBearing()) bearing else 0f,
+            timestampEpochMs = time.takeIf { it > 0L } ?: System.currentTimeMillis(),
+            satellitesUsed = stats.usedInFix,
+            satellitesInView = stats.inView,
+            hasBearing = hasBearing(),
+            hasBarometerAltitude = baroAlt != null,
+        )
+    }
+
+    companion object {
+        private const val FAST_ACQUISITION_POLL_MS = 2_000L
     }
 }
