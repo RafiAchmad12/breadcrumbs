@@ -85,7 +85,7 @@ class InstrumentReducerTest {
 
         val fresh = reducer.dispatch(InstrumentAction.TickClock(14_000L)).state
         assertFalse(fresh.isFixStale)
-        assertEquals(4L, fresh.lastFixAgeSeconds)
+        assertEquals(0L, fresh.lastFixAgeSeconds)
 
         val stale = reducer.dispatch(InstrumentAction.TickClock(18_000L)).state
         assertTrue(stale.isFixStale)

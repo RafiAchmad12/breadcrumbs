@@ -32,7 +32,7 @@ import androidx.core.content.ContextCompat
 import com.trekkova.tk01.ui.canvas.LcdInstrumentScreen
 import com.trekkova.tk01.ui.controls.TactileControlDeck
 import com.trekkova.tk01.ui.theme.ChassisColors
-import com.trekkova.tk01.ui.theme.rememberAnimatedInstrumentPalette
+import com.trekkova.tk01.ui.theme.rememberAnimatedInstrumentPaletteState
 
 class MainActivity : ComponentActivity() {
     private val viewModel: InstrumentViewModel by viewModels()
@@ -110,11 +110,14 @@ private fun LcdViewportHost(
     onCycleBacklight: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val uiState by viewModel.uiState.collectAsState()
-    val palette = rememberAnimatedInstrumentPalette(uiState.backlightMode)
+    val uiStateHolder = viewModel.uiState.collectAsState()
+    val deckState by viewModel.deckState.collectAsState()
+    val paletteHolder = rememberAnimatedInstrumentPaletteState(deckState.backlightMode)
     LcdInstrumentScreen(
-        state = uiState,
-        palette = palette,
+        stateHolder = uiStateHolder,
+        viewMode = deckState.viewMode,
+        backlightMode = deckState.backlightMode,
+        paletteHolder = paletteHolder,
         onCycleBacklight = onCycleBacklight,
         modifier = modifier,
     )

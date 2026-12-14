@@ -5,7 +5,9 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import com.trekkova.tk01.core.model.BacklightMode
 
@@ -74,29 +76,34 @@ fun paletteFor(mode: BacklightMode): InstrumentPalette = when (mode) {
 
 /**
  * Animates between the 3 hardware LCD backlight states with the spec's 180ms phosphor transition.
+ * Returns a [State] so heavy Canvas scopes can defer color reads strictly to the Draw phase.
  */
 @Composable
-fun rememberAnimatedInstrumentPalette(mode: BacklightMode): InstrumentPalette {
+fun rememberAnimatedInstrumentPaletteState(mode: BacklightMode): State<InstrumentPalette> {
     val target = paletteFor(mode)
     val spec = tween<Color>(durationMillis = 180, easing = FastOutSlowInEasing)
 
-    val lcdBackground by animateColorAsState(target.lcdBackground, spec, label = "lcdBg")
-    val lcdEdgeGlow by animateColorAsState(target.lcdEdgeGlow, spec, label = "lcdGlow")
-    val primaryInk by animateColorAsState(target.primaryInk, spec, label = "primaryInk")
-    val secondaryGrid by animateColorAsState(target.secondaryGrid, spec, label = "secondaryGrid")
-    val statusPillBg by animateColorAsState(target.statusPillBg, spec, label = "statusBg")
-    val statusPillInk by animateColorAsState(target.statusPillInk, spec, label = "statusInk")
-    val warningPillBg by animateColorAsState(target.warningPillBg, spec, label = "warnBg")
-    val warningPillInk by animateColorAsState(target.warningPillInk, spec, label = "warnInk")
+    val lcdBackground = animateColorAsState(target.lcdBackground, spec, label = "lcdBg")
+    val lcdEdgeGlow = animateColorAsState(target.lcdEdgeGlow, spec, label = "lcdGlow")
+    val primaryInk = animateColorAsState(target.primaryInk, spec, label = "primaryInk")
+    val secondaryGrid = animateColorAsState(target.secondaryGrid, spec, label = "secondaryGrid")
+    val statusPillBg = animateColorAsState(target.statusPillBg, spec, label = "statusBg")
+    val statusPillInk = animateColorAsState(target.statusPillInk, spec, label = "statusInk")
+    val warningPillBg = animateColorAsState(target.warningPillBg, spec, label = "warnBg")
+    val warningPillInk = animateColorAsState(target.warningPillInk, spec, label = "warnInk")
 
-    return InstrumentPalette(
-        lcdBackground = lcdBackground,
-        lcdEdgeGlow = lcdEdgeGlow,
-        primaryInk = primaryInk,
-        secondaryGrid = secondaryGrid,
-        statusPillBg = statusPillBg,
-        statusPillInk = statusPillInk,
-        warningPillBg = warningPillBg,
-        warningPillInk = warningPillInk,
-    )
+    return remember {
+        derivedStateOf {
+            InstrumentPalette(
+                lcdBackground = lcdBackground.value,
+                lcdEdgeGlow = lcdEdgeGlow.value,
+                primaryInk = primaryInk.value,
+                secondaryGrid = secondaryGrid.value,
+                statusPillBg = statusPillBg.value,
+                statusPillInk = statusPillInk.value,
+                warningPillBg = warningPillBg.value,
+                warningPillInk = warningPillInk.value,
+            )
+        }
+    }
 }

@@ -21,6 +21,18 @@ android {
         release {
             isMinifyEnabled = false
         }
+        create("localFast") {
+            initWith(getByName("release"))
+            isDebuggable = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            signingConfig = signingConfigs.getByName("debug")
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
+            matchingFallbacks += listOf("debug", "release")
+        }
     }
 
     compileOptions {

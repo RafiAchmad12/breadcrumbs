@@ -1,7 +1,7 @@
 package com.trekkova.tk01.core.reducer
 
 import com.trekkova.tk01.core.filter.AccuracyGate
-import com.trekkova.tk01.core.filter.PositionFilter
+import com.trekkova.tk01.core.filter.KalmanPositionFilter
 import com.trekkova.tk01.core.filter.StationaryFilter
 import com.trekkova.tk01.core.math.CircularSmoother
 import com.trekkova.tk01.core.math.ElevationTracker
@@ -24,7 +24,7 @@ class InstrumentReducer(
 ) {
     private val circularSmoother = CircularSmoother()
     private val elevationTracker = ElevationTracker()
-    private val positionFilter = PositionFilter()
+    private val positionFilter = KalmanPositionFilter()
 
     private var trailLatBuffer = DoubleArray(trailCapacity)
     private var trailLonBuffer = DoubleArray(trailCapacity)
@@ -202,11 +202,13 @@ class InstrumentReducer(
                 } else {
                     val ageMs = (action.nowEpochMs - fix.timestampEpochMs).coerceAtLeast(0L)
                     val stale = ageMs > ActivityProfile.STALE_FIX_THRESHOLD_MS
-                    if (ageMs / 1000L == state.lastFixAgeSeconds && stale == state.isFixStale) {
+                    // Avoid pointless 1Hz UI recompositions while GNSS fixes are fresh (<= 5s).
+                    val reportedAge = if (stale) ageMs / 1000L else 0L
+                    if (reportedAge == state.lastFixAgeSeconds && stale == state.isFixStale) {
                         state
                     } else {
                         state.copy(
-                            lastFixAgeSeconds = ageMs / 1000L,
+                            lastFixAgeSeconds = reportedAge,
                             isFixStale = stale,
                         )
                     }
@@ -320,15 +322,21 @@ class InstrumentReducer(
                 isDegraded = true,
                 trailAppended = false,
             )
+            // Freeze elevation and displayed accuracy while stationary-locked so indoor noise never twitches
+            val lockedElevation = if (filtered.isStationaryLocked && state.currentElevationMeters != null) {
+                state.currentElevationMeters
+            } else {
+                elevationTracker.currentAltitudeMeters ?: rawFix.altitudeMeters
+            }
             val degradedBase = state.copy(
                 currentFix = coarseFix,
                 isDegradedAccuracy = true,
                 isStationaryLocked = filtered.isStationaryLocked,
-                lastFixAgeSeconds = ageMs / 1000L,
+                lastFixAgeSeconds = if (fixIsStale) ageMs / 1000L else 0L,
                 isFixStale = fixIsStale,
                 satellitesUsed = rawFix.satellitesUsed,
                 satellitesInView = rawFix.satellitesInView,
-                currentElevationMeters = elevationTracker.currentAltitudeMeters ?: rawFix.altitudeMeters,
+                currentElevationMeters = lockedElevation,
             )
             return recomputeTargetMetrics(degradedBase, events)
         }
@@ -336,11 +344,16 @@ class InstrumentReducer(
         val filtered = positionFilter.filter(rawFix, state.profile, action.deviceMotionStationary)
         val fix = filtered.stabilizedFix
 
-        val sparkChanged = elevationTracker.update(
-            altitudeMeters = fix.altitudeMeters,
-            hasBarometer = fix.hasBarometerAltitude,
-            verticalAccuracyMeters = fix.verticalAccuracyMeters,
-        )
+        // Freeze elevation updates while stationary-locked so indoor vertical noise never drifts altitude
+        val sparkChanged = if (!filtered.isStationaryLocked || elevationTracker.anchorAltitudeMeters == null) {
+            elevationTracker.update(
+                altitudeMeters = fix.altitudeMeters,
+                hasBarometer = fix.hasBarometerAltitude,
+                verticalAccuracyMeters = fix.verticalAccuracyMeters,
+            )
+        } else {
+            false
+        }
         val sparkCount = elevationTracker.copySparklineInto(sparklineCopy)
         if (sparkChanged) sparklineVersion++
         val sparkSnapshot = if (sparkChanged) sparklineCopy.copyOf(sparkCount) else state.sparklineAltitudes
@@ -439,7 +452,7 @@ class InstrumentReducer(
             isDegradedAccuracy = false,
             isStationaryLocked = filtered.isStationaryLocked,
             smoothedHeadingDeg = nextHeadingDeg,
-            lastFixAgeSeconds = ageMs / 1000L,
+            lastFixAgeSeconds = if (fixIsStale) ageMs / 1000L else 0L,
             isFixStale = fixIsStale,
             satellitesUsed = fix.satellitesUsed,
             satellitesInView = fix.satellitesInView,

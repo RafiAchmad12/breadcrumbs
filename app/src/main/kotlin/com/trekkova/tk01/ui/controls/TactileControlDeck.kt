@@ -770,6 +770,7 @@ private fun RangeScaleKnurledWheel(
                 Canvas(
                     modifier = Modifier
                         .fillMaxSize()
+                        .graphicsLayer()
                         .clip(RoundedCornerShape(7.dp))
                         .pointerInput(Unit) {
                             detectVerticalDragGestures(

@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,8 +42,10 @@ import com.trekkova.tk01.ui.theme.InstrumentPalette
  */
 @Composable
 fun LcdInstrumentScreen(
-    state: InstrumentUiState,
-    palette: InstrumentPalette,
+    stateHolder: State<InstrumentUiState>,
+    viewMode: ViewMode,
+    backlightMode: BacklightMode,
+    paletteHolder: State<InstrumentPalette>,
     onCycleBacklight: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -60,7 +63,8 @@ fun LcdInstrumentScreen(
                 .fillMaxSize()
                 .clip(RoundedCornerShape(11.dp))
                 .drawBehind {
-                    if (state.backlightMode == BacklightMode.EL_CYAN) {
+                    val palette = paletteHolder.value
+                    if (backlightMode == BacklightMode.EL_CYAN) {
                         drawRect(
                             brush = Brush.radialGradient(
                                 colors = listOf(palette.lcdBackground, palette.lcdEdgeGlow),
@@ -80,33 +84,51 @@ fun LcdInstrumentScreen(
                 )
                 .padding(horizontal = 10.dp, vertical = 8.dp),
         ) {
-            LcdHeaderBar(state = state, palette = palette)
+            LcdHeaderBar(stateHolder = stateHolder, paletteHolder = paletteHolder)
 
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
             ) {
-                when (state.viewMode) {
-                    ViewMode.TRAIL -> RadarDialCanvas(state = state, palette = palette)
-                    ViewMode.COMPASS -> CompassDialCanvas(state = state, palette = palette)
-                    ViewMode.TRIP -> TripStatsPanel(state = state, palette = palette)
+                when (viewMode) {
+                    ViewMode.TRAIL -> RadarDialCanvas(stateHolder = stateHolder, paletteHolder = paletteHolder)
+                    ViewMode.COMPASS -> CompassDialCanvas(stateHolder = stateHolder, paletteHolder = paletteHolder)
+                    ViewMode.TRIP -> TripStatsPanel(state = stateHolder.value, palette = paletteHolder.value)
                 }
             }
 
             Spacer(modifier = Modifier.height(4.dp))
-            TelemetryBar(state = state, palette = palette)
+            TelemetryBarHost(stateHolder = stateHolder, paletteHolder = paletteHolder)
             Spacer(modifier = Modifier.height(4.dp))
-            ElevationSparkline(state = state, palette = palette)
+            ElevationSparklineHost(stateHolder = stateHolder, paletteHolder = paletteHolder)
         }
     }
 }
 
 @Composable
-private fun LcdHeaderBar(
-    state: InstrumentUiState,
-    palette: InstrumentPalette,
+private fun TelemetryBarHost(
+    stateHolder: State<InstrumentUiState>,
+    paletteHolder: State<InstrumentPalette>,
 ) {
+    TelemetryBar(state = stateHolder.value, palette = paletteHolder.value)
+}
+
+@Composable
+private fun ElevationSparklineHost(
+    stateHolder: State<InstrumentUiState>,
+    paletteHolder: State<InstrumentPalette>,
+) {
+    ElevationSparkline(state = stateHolder.value, palette = paletteHolder.value)
+}
+
+@Composable
+private fun LcdHeaderBar(
+    stateHolder: State<InstrumentUiState>,
+    paletteHolder: State<InstrumentPalette>,
+) {
+    val state = stateHolder.value
+    val palette = paletteHolder.value
     val fix = state.currentFix
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(

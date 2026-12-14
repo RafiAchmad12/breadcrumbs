@@ -17,7 +17,6 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlin.math.abs
 import kotlin.math.sqrt
 
 data class HeadingReading(
@@ -26,12 +25,13 @@ data class HeadingReading(
 )
 
 /**
- * Multi-tier True-North hardware orientation adapter with accelerometer motion/stillness detector:
- * - Magnetometer devices: TYPE_ROTATION_VECTOR -> TYPE_GEOMAGNETIC_ROTATION_VECTOR -> ACCEL+MAG,
- *   corrected for True North via [GeomagneticField] and throttled to ~60Hz.
- * - Software-only / magnetometer-less devices (e.g. Samsung Galaxy A07): monitors accelerometer
- *   variance (`isDeviceStationary`) to eliminate stationary GPS drift and drives `GPS-COG`
- *   heading smoothly when moving.
+ * Universal Android multi-tier orientation & ZVU motion adapter:
+ * - Tier 1: `TYPE_ROTATION_VECTOR` (gyro+mag+accel 9-axis fusion) + True North declination
+ * - Tier 2: `TYPE_GEOMAGNETIC_ROTATION_VECTOR` or `ACCEL + MAG` + True North declination
+ * - Tier 3: `TYPE_GYROSCOPE` relative Z-axis yaw integration anchored to `GPS-COG` when moving
+ * - Tier 4: Accelerometer-only / software-only devices (e.g. Samsung Galaxy A07): computes
+ *   gravity-bias-invariant acceleration sample variance (`isDeviceStationary`) to drive ZVU
+ *   zero-drift locking and fuses `GPS-COG` smoothly when walking.
  */
 class OrientationSensorAdapter(
     context: Context,
@@ -41,6 +41,7 @@ class OrientationSensorAdapter(
     private val geoRotationSensor: Sensor? = sensorManager.getDefaultSensor(Sensor.TYPE_GEOMAGNETIC_ROTATION_VECTOR)
     private val accelSensor: Sensor? = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
     private val magneticSensor: Sensor? = sensorManager.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD)
+    private val gyroSensor: Sensor? = sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
 
     private val rotationMatrix = FloatArray(9)
     private val inclinationMatrix = FloatArray(9)
@@ -50,6 +51,16 @@ class OrientationSensorAdapter(
     private var hasGravity = false
     private var hasGeomagnetic = false
 
+    // Gravity-bias-invariant accelerometer variance window for ZVU stillness detection
+    private var motionWindowStartMs: Long = 0L
+    private var accelSum: Double = 0.0
+    private var accelSqSum: Double = 0.0
+    private var accelSampleCount: Int = 0
+
+    // Tier 3 gyro integration state (when gyro exists without magnetometer)
+    private var gyroHeadingDeg: Double? = null
+    private var lastGyroTimestampNs: Long = 0L
+
     @Volatile
     private var magneticDeclinationDeg: Float = 0f
 
@@ -57,27 +68,28 @@ class OrientationSensorAdapter(
     var isDeviceStationary: Boolean? = null
         private set
 
-    private var motionWindowStartMs: Long = 0L
-    private var maxAccelDevInWindow: Float = 0f
     private var lastEmitElapsedMs: Long = 0L
     private var started = false
 
-    enum class ActiveSensorMode { NONE, ROTATION_VECTOR, GEOMAGNETIC_ROTATION, ACCEL_MAG }
+    enum class ActiveSensorMode { NONE, ROTATION_VECTOR, GEOMAGNETIC_ROTATION, ACCEL_MAG, GYRO_COG }
 
     val activeMode: ActiveSensorMode = when {
         rotationVectorSensor != null && magneticSensor != null -> ActiveSensorMode.ROTATION_VECTOR
         geoRotationSensor != null -> ActiveSensorMode.GEOMAGNETIC_ROTATION
         accelSensor != null && magneticSensor != null -> ActiveSensorMode.ACCEL_MAG
+        gyroSensor != null -> ActiveSensorMode.GYRO_COG
         else -> ActiveSensorMode.NONE
     }
 
     val hasMagnetometer: Boolean
-        get() = activeMode != ActiveSensorMode.NONE
+        get() = activeMode == ActiveSensorMode.ROTATION_VECTOR ||
+            activeMode == ActiveSensorMode.GEOMAGNETIC_ROTATION ||
+            activeMode == ActiveSensorMode.ACCEL_MAG
 
     val hasAccelerometer: Boolean
         get() = accelSensor != null
 
-    private val _headings = MutableSharedFlow<HeadingReading>(replay = 1, extraBufferCapacity = 32)
+    private val _headings = MutableSharedFlow<HeadingReading>(replay = 1, extraBufferCapacity = 16)
     val headings: SharedFlow<HeadingReading> = _headings.asSharedFlow()
 
     private val _needsCalibration = MutableStateFlow(false)
@@ -88,14 +100,19 @@ class OrientationSensorAdapter(
             val nowMs = SystemClock.elapsedRealtime()
 
             if (event.sensor.type == Sensor.TYPE_ACCELEROMETER) {
-                updateMotionState(event.values, nowMs)
+                updateVarianceMotionState(event.values, nowMs)
+                System.arraycopy(event.values, 0, latestGravity, 0, 3)
+                hasGravity = true
+                if (activeMode != ActiveSensorMode.ACCEL_MAG) return
+            }
+
+            if (event.sensor.type == Sensor.TYPE_GYROSCOPE && activeMode == ActiveSensorMode.GYRO_COG) {
+                handleGyroYaw(event, nowMs)
+                return
             }
 
             if (nowMs - lastEmitElapsedMs < MIN_HEADING_EMIT_INTERVAL_MS) {
-                if (event.sensor.type == Sensor.TYPE_ACCELEROMETER) {
-                    System.arraycopy(event.values, 0, latestGravity, 0, 3)
-                    hasGravity = true
-                } else if (event.sensor.type == Sensor.TYPE_MAGNETIC_FIELD) {
+                if (event.sensor.type == Sensor.TYPE_MAGNETIC_FIELD) {
                     System.arraycopy(event.values, 0, latestGeomagnetic, 0, 3)
                     hasGeomagnetic = true
                 }
@@ -112,9 +129,7 @@ class OrientationSensorAdapter(
                 }
 
                 Sensor.TYPE_ACCELEROMETER -> {
-                    System.arraycopy(event.values, 0, latestGravity, 0, 3)
-                    hasGravity = true
-                    if (!hasGeomagnetic || activeMode != ActiveSensorMode.ACCEL_MAG) return
+                    if (!hasGeomagnetic) return
                     if (!SensorManager.getRotationMatrix(rotationMatrix, inclinationMatrix, latestGravity, latestGeomagnetic)) {
                         return
                     }
@@ -151,20 +166,46 @@ class OrientationSensorAdapter(
         }
     }
 
-    private fun updateMotionState(values: FloatArray, nowMs: Long) {
-        val mag = sqrt(values[0] * values[0] + values[1] * values[1] + values[2] * values[2])
-        val dev = abs(mag - SensorManager.GRAVITY_EARTH)
-        if (dev > maxAccelDevInWindow) {
-            maxAccelDevInWindow = dev
-        }
+    /**
+     * Computes sample variance `Var(‖a‖) = E[m²] - E[m]²` over a 1.5s window.
+     * Invariant to phone tilt angle and accelerometer factory gravity offset.
+     */
+    private fun updateVarianceMotionState(values: FloatArray, nowMs: Long) {
+        val mag = sqrt(
+            (values[0] * values[0] + values[1] * values[1] + values[2] * values[2]).toDouble(),
+        )
+        accelSum += mag
+        accelSqSum += mag * mag
+        accelSampleCount++
+
         if (motionWindowStartMs == 0L) {
             motionWindowStartMs = nowMs
             return
         }
-        if (nowMs - motionWindowStartMs >= MOTION_WINDOW_MS) {
-            isDeviceStationary = maxAccelDevInWindow < STATIONARY_ACCEL_DEV_THRESHOLD
-            maxAccelDevInWindow = 0f
+        if (nowMs - motionWindowStartMs >= MOTION_WINDOW_MS && accelSampleCount >= 5) {
+            val mean = accelSum / accelSampleCount
+            val variance = (accelSqSum / accelSampleCount - mean * mean).coerceAtLeast(0.0)
+            isDeviceStationary = variance < STATIONARY_VARIANCE_THRESHOLD
+            accelSum = 0.0
+            accelSqSum = 0.0
+            accelSampleCount = 0
             motionWindowStartMs = nowMs
+        }
+    }
+
+    private fun handleGyroYaw(event: SensorEvent, nowMs: Long) {
+        val prevNs = lastGyroTimestampNs
+        lastGyroTimestampNs = event.timestamp
+        val baseDeg = gyroHeadingDeg ?: return
+        if (prevNs == 0L || isDeviceStationary == true) return
+        val dtSec = (event.timestamp - prevNs) / 1_000_000_000.0
+        if (dtSec <= 0.0 || dtSec > 0.5) return
+        // Z-axis positive is CCW; clockwise compass azimuth decreases with +omegaZ
+        val updated = NavigationMath.normalizeDegrees(baseDeg - Math.toDegrees(event.values[2] * dtSec))
+        gyroHeadingDeg = updated
+        if (nowMs - lastEmitElapsedMs >= MIN_HEADING_EMIT_INTERVAL_MS) {
+            lastEmitElapsedMs = nowMs
+            _headings.tryEmit(HeadingReading(updated, CompassSource.GPS_COG))
         }
     }
 
@@ -174,12 +215,12 @@ class OrientationSensorAdapter(
         when (activeMode) {
             ActiveSensorMode.ROTATION_VECTOR -> {
                 registered = sensorManager.registerListener(listener, rotationVectorSensor, SensorManager.SENSOR_DELAY_UI)
-                accelSensor?.let { sensorManager.registerListener(listener, it, SensorManager.SENSOR_DELAY_UI) }
+                accelSensor?.let { sensorManager.registerListener(listener, it, SensorManager.SENSOR_DELAY_NORMAL) }
             }
 
             ActiveSensorMode.GEOMAGNETIC_ROTATION -> {
                 registered = sensorManager.registerListener(listener, geoRotationSensor, SensorManager.SENSOR_DELAY_UI)
-                accelSensor?.let { sensorManager.registerListener(listener, it, SensorManager.SENSOR_DELAY_UI) }
+                accelSensor?.let { sensorManager.registerListener(listener, it, SensorManager.SENSOR_DELAY_NORMAL) }
             }
 
             ActiveSensorMode.ACCEL_MAG -> {
@@ -188,8 +229,12 @@ class OrientationSensorAdapter(
                 registered = aOk && mOk
             }
 
+            ActiveSensorMode.GYRO_COG -> {
+                registered = sensorManager.registerListener(listener, gyroSensor, SensorManager.SENSOR_DELAY_UI)
+                accelSensor?.let { sensorManager.registerListener(listener, it, SensorManager.SENSOR_DELAY_NORMAL) }
+            }
+
             ActiveSensorMode.NONE -> {
-                // On magnetometer-less devices (e.g. Galaxy A07), keep accelerometer motion monitor active
                 accelSensor?.let {
                     registered = sensorManager.registerListener(listener, it, SensorManager.SENSOR_DELAY_NORMAL)
                 }
@@ -204,7 +249,6 @@ class OrientationSensorAdapter(
         started = false
     }
 
-    /** Updates local magnetic declination so hardware compass aligns with True North GPS bearings. */
     fun updateDeclinationFromFix(fix: GeoFix) {
         if (!hasMagnetometer) return
         val field = GeomagneticField(
@@ -216,16 +260,18 @@ class OrientationSensorAdapter(
         magneticDeclinationDeg = field.declination
     }
 
-    /** Emits GPS-COG heading fallback when hardware magnetometer is absent. */
     fun onGnssFixForFallback(fix: GeoFix) {
         if (hasMagnetometer) return
-        resolveFallbackHeading(hasMagnetometer = false, fix = fix)?.let { _headings.tryEmit(it) }
+        resolveFallbackHeading(hasMagnetometer = false, fix = fix)?.let {
+            gyroHeadingDeg = it.degrees
+            _headings.tryEmit(it)
+        }
     }
 
     companion object {
-        private const val MIN_HEADING_EMIT_INTERVAL_MS = 16L
+        private const val MIN_HEADING_EMIT_INTERVAL_MS = 33L
         private const val MOTION_WINDOW_MS = 1_500L
-        private const val STATIONARY_ACCEL_DEV_THRESHOLD = 0.42f
+        private const val STATIONARY_VARIANCE_THRESHOLD = 0.035
 
         fun resolveFallbackHeading(hasMagnetometer: Boolean, fix: GeoFix?): HeadingReading? {
             if (hasMagnetometer || fix == null) return null

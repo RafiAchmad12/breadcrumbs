@@ -54,6 +54,10 @@ object Formatters {
 
     fun formatAccuracy(accuracyMeters: Float?): String {
         if (accuracyMeters == null) return "--.-m"
-        return String.format(Locale.US, "%.1fm", accuracyMeters)
+        return if (accuracyMeters >= 10f) {
+            "${accuracyMeters.roundToInt()}m"
+        } else {
+            String.format(Locale.US, "%.1fm", accuracyMeters)
+        }
     }
 }

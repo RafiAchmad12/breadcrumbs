@@ -290,9 +290,12 @@ class TrekkovaNavigationEngine private constructor(
     }
 
     fun onRangeWheelStep(zoomIn: Boolean) {
-        feedbackEngine.onWheelNotch()
+        val before = reducer.state.rangeScale
         dispatchInternal(if (zoomIn) InstrumentAction.ZoomIn else InstrumentAction.ZoomOut)
-        telemetryLog.haptic("WHEEL -> ${reducer.state.rangeScale.label}")
+        if (reducer.state.rangeScale != before) {
+            feedbackEngine.onWheelNotch()
+            telemetryLog.haptic("WHEEL -> ${reducer.state.rangeScale.label}")
+        }
     }
 
     fun onSelectRangeScale(scale: RangeScale) {
